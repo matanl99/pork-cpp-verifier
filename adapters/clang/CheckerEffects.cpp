@@ -628,11 +628,18 @@ bool Checker::readAccess(const CallExpr& c) {
     return t->isPointerType() || (r != nullptr && TypeRules::isGslPointerRecord(*r));
   };
   const Stmt* child = &c;
+  bool followed = false;  // a position made from the result is followed
   for (;;) {
     auto parents = ctx.getParents(*child);
     if (parents.size() != 1) return false;
     const Stmt* p = parents[0].get<Stmt>();
-    if (p == nullptr) return false;
+    if (p == nullptr) {
+      // A position that initializes a local (`auto x = std::rend(a) -
+      // std::size(a);`) is stored, not written through, in this
+      // expression: a write through the local is a statement of its own.
+      const auto* v = parents[0].get<VarDecl>();
+      return followed && v != nullptr && v->isLocalVarDecl() && !v->isStaticLocal() && v->getInit() == child;
+    }
     if (const auto* ic = dyn_cast<ImplicitCastExpr>(p)) {
       if (ic->getCastKind() == CK_LValueToRValue) return true;
       if (ic->getCastKind() != CK_NoOp) return false;
@@ -667,9 +674,11 @@ bool Checker::readAccess(const CallExpr& c) {
       if (bo->getOpcode() != BO_Sub && bo->getOpcode() != BO_Add) return false;
       // p - q is a number; p - n and p + n are positions, followed.
       if (!position(bo->getType())) return bo->getOpcode() == BO_Sub;
+      followed = true;
     } else if (const auto* u = dyn_cast<UnaryOperator>(p)) {
       // *p: the element, followed to its use.
       if (u->getOpcode() != UO_Deref) return false;
+      followed = true;
     } else if (const auto* oc = dyn_cast<CXXOperatorCallExpr>(p);
                oc != nullptr && !(oc->getOperator() == OO_Call && oc->getDirectCallee() != nullptr &&
                                   !niebloid(*oc->getDirectCallee()).empty())) {
@@ -683,10 +692,12 @@ bool Checker::readAccess(const CallExpr& c) {
           // it - jt is a number; it - n and it + n are positions, followed.
           if (oc->getNumArgs() != 2) return false;
           if (!position(oc->getType())) return oc->getOperator() == OO_Minus;
+          followed = true;
           break;
         case OO_Star:
           // *it: the element, followed to its use.
           if (oc->getNumArgs() != 1) return false;
+          followed = true;
           break;
         default:
           return false;
@@ -703,6 +714,12 @@ bool Checker::readAccess(const CallExpr& c) {
       // Its result a number or a bool: read. A position (std::next,
       // std::find) is followed.
       if (!position(call->getType())) return true;
+      followed = true;
+    } else if (const auto* il = dyn_cast<InitListExpr>(p)) {
+      // `T x{position}`: a braced copy of the same type is the value itself.
+      if (!followed || il->getNumInits() != 1 ||
+          !ctx.hasSameUnqualifiedType(il->getType(), cast<Expr>(child)->getType()))
+        return false;
     } else if (!isa<ParenExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr, ExprWithCleanups>(p)) {
       return false;
     }
