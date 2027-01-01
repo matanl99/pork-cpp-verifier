@@ -333,19 +333,29 @@ class Collector : public DynamicRecursiveASTVisitor {
           }
       return;
     }
-    for (const CXXMethodDecl* m : rd->methods()) {
-      if (m->isDeleted() || isa<CXXDestructorDecl>(m)) continue;
-      const bool special = isa<CXXConstructorDecl>(m) || m->isCopyAssignmentOperator() || m->isMoveAssignmentOperator();
-      if (special || comparison(*m) || m->getOverloadedOperator() == OO_Call) call(*m, at, true, {});
-    }
+    for (const CXXMethodDecl* m : rd->methods())
+      if (!m->isDeleted() && elementOperation(*m)) call(*m, at, true, {});
     for (const FunctionTemplateDecl* ft : memberTemplates(*rd))
-      for (const FunctionDecl* s : ft->specializations()) call(*s, at, true, {});
+      for (const FunctionDecl* s : ft->specializations())
+        if (elementOperation(*s)) call(*s, at, true, {});
     for (const FriendDecl* fr : rd->friends())
-      if (const auto* fd = dyn_cast_or_null<FunctionDecl>(fr->getFriendDecl())) call(*fd, at, true, {});
+      if (const auto* fd = dyn_cast_or_null<FunctionDecl>(fr->getFriendDecl()); fd != nullptr && comparison(*fd))
+        call(*fd, at, true, {});
     freeComparisons(*rd, at);
     destroy(t, at);
     for (const FieldDecl* fd : rd->fields()) operations(fd->getType(), at);
     for (const CXXBaseSpecifier& b : rd->bases()) operations(b.getType(), at);
+  }
+
+  // An operation a library function may perform on an element: a
+  // constructor, an assignment, a comparison or a call operator (the
+  // destructor is followed apart). Other members, also instances of
+  // member templates, are not.
+  static bool elementOperation(const FunctionDecl& f) {
+    if (isa<CXXDestructorDecl>(f)) return false;
+    if (isa<CXXConstructorDecl>(f)) return true;
+    const OverloadedOperatorKind op = f.getOverloadedOperator();
+    return op == OO_Equal || op == OO_Call || comparison(f);
   }
 
   static bool comparison(const FunctionDecl& f) {

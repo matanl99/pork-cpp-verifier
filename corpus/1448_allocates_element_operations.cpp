@@ -127,3 +127,59 @@ int smaller(int a, int b) {
 bool has_name(const std::vector<std::string>& v, const std::string& n) {
   return std::find(v.begin(), v.end(), n) != v.end();
 }
+
+// --- Only element operations are followed ---------------------------------
+
+// A member template and a friend that are no element operations.
+struct Entry {
+  int number;
+  template <class T>
+  // rules: STN-270
+  // expect: stone: assuming
+  // expect-allocates: std::basic_string::basic_string at
+  int label(T n) const {
+    std::string text(4, 'x');
+    return n + static_cast<int>(text.size());
+  }
+  // rules: STN-270
+  // expect: stone: assuming
+  // expect-allocates: std::basic_string::basic_string at
+  friend int describe(const Entry& e) {
+    std::string line(4, 'y');
+    return e.number + static_cast<int>(line.size());
+  }
+};
+
+// rules: STN-270, STN-271
+// expect: stone: assuming
+// expect-allocates: nothing
+std::optional<Entry> wrap_entry(Entry e) {
+  return e;
+}
+
+// The direct call still allocates.
+// rules: STN-270
+// expect: stone: assuming
+// expect-allocates: std::basic_string::basic_string at
+int entry_label(const Entry& e) {
+  return e.label(3);
+}
+
+// A friend comparison is an element operation.
+struct Ranked {
+  int rank;
+  // rules: STN-270
+  // expect: stone: assuming
+  // expect-allocates: std::basic_string::basic_string at
+  friend bool operator<(const Ranked& a, const Ranked& b) {
+    std::string tag(2, 'r');
+    return a.rank < b.rank && !tag.empty();
+  }
+};
+
+// rules: STN-270, STN-271
+// expect: stone: assuming
+// expect-allocates: std::basic_string::basic_string at
+void sort_ranked(std::array<Ranked, 3>& a) {
+  std::sort(a.begin(), a.end());
+}
