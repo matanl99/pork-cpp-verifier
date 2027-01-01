@@ -800,6 +800,50 @@ printerr:
     ret
     end calls_ld_fatal
 
+    # std::terminate and __cxa_call_terminate, by their names: they call
+    # the terminate handler through a pointer, and a call of either is the
+    # fatal-error path (the handler is not followed).
+    fn _ZSt9terminatev
+    push %rbp
+    sub $512, %rsp
+    mov handler_slot(%rip), %rax
+    call *%rax
+    add $512, %rsp
+    pop %rbp
+    ret
+    end _ZSt9terminatev
+
+    fn __cxa_call_terminate
+    push %rbp
+    mov handler_slot(%rip), %rax
+    call *%rax
+    call _ZSt9terminatev@PLT
+    pop %rbp
+    ret
+    end __cxa_call_terminate
+
+    fn calls_terminate
+    push %rbx
+    test %rdi, %rdi
+    je 1f
+    pop %rbx
+    ret
+1:  call _ZSt9terminatev@PLT
+    pop %rbx
+    ret
+    end calls_terminate
+
+    fn calls_call_terminate
+    push %rbx
+    test %rdi, %rdi
+    je 1f
+    pop %rbx
+    ret
+1:  call __cxa_call_terminate@PLT
+    pop %rbx
+    ret
+    end calls_call_terminate
+
     # A FATAL export whose only exit is a jump to a routine that returns:
     # that routine is no fatal-error path, and its callers count it.
     fn __chk_fail
@@ -926,6 +970,10 @@ printerr:
     ret
     end calls_spinner
 
+    .data
+handler_slot:
+    .quad 0
+
     .section .note.GNU-stack,"",@progbits
 """
 # bound and the line's keyword
@@ -933,7 +981,9 @@ FATAL_EXPECT = {"alloc": (8 + 16 + 128, "stack-nonfatal"), "calls_spinner": (8 +
                 "opnew": (8 + 8 + 128, "stack-nonfatal-nohandler"), "not_handler": None,
                 "uses_work": (8 + 4096 + 128, "stack"), "calls_reports": (8 + 128, "stack-nonfatal"),
                 "calls_sometimes": (8 + 8 + 128, "stack-nonfatal"),
-                "calls_ld_fatal": (8 + 128, "stack-nonfatal")}
+                "calls_ld_fatal": (8 + 128, "stack-nonfatal"),
+                "calls_terminate": (8 + 128, "stack-nonfatal"),
+                "calls_call_terminate": (8 + 128, "stack-nonfatal")}
 # --depth cyc_setup 1: cyc_alloc -> cyc_setup -> cyc_alloc, whose call of
 # cyc_setup is not taken: 8 + max(128, 8 + 32 + max(128, 8 + (8 + max(128, 8 + 0)))).
 DEPTH_EXPECT = {"cyc_alloc": (8 + 8 + 32 + 8 + 8 + 128, "stack-depth"),

@@ -59,7 +59,9 @@ caller-saved registers; an instruction that may write a register it
 does not name forgets them all.
 
 A call or jump into a routine that only ends the program (glibc's abort
-and fatal-error exits, also the dynamic loader's _dl_fatal_printf, and code from which every instruction reached can
+and fatal-error exits, also the dynamic loader's _dl_fatal_printf, and
+libstdc++'s std::terminate and __cxa_call_terminate, whose call of the
+terminate handler is not followed; and code from which every instruction reached can
 reach a call or jump into one of them, with no ret, indirect jump, other
 outward jump or end without one, such as glibc's message routine and
 malloc's error printer) is
@@ -214,7 +216,10 @@ RTLD_MUTEX = ("pthread_mutex_lock", "pthread_mutex_unlock")
 # (_dl_fatal_printf: the dynamic loader's, which prints and calls _exit).
 # rtld's allocator hooks, by the name it looks each one up with (-rtldmalloc).
 RTLD_ALLOC = ("malloc", "calloc", "realloc", "free")
-FATAL = ("abort", "__libc_fatal", "__fortify_fail", "__chk_fail", "__stack_chk_fail", "_dl_fatal_printf")
+# std::terminate (_ZSt9terminatev) and __cxa_call_terminate call the
+# terminate handler, which is not followed (std::set_terminate).
+FATAL = ("abort", "__libc_fatal", "__fortify_fail", "__chk_fail", "__stack_chk_fail", "_dl_fatal_printf",
+         "_ZSt9terminatev", "__cxa_call_terminate")
 # The unwinder's entry points (libgcc_s): a call of one counts its return
 # address, and the function gets a `throws` line; pork adds the unwinder's
 # own use, the user's `unwind` line. _Unwind_Resume does not return.

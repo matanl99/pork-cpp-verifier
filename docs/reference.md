@@ -178,9 +178,10 @@ with the reason on stderr, and the exit code is 1. A helper that pops its
 frame and jumps back is a loop, not recursion, and the code after a call
 that cannot return is not that call's path. A landing pad (from the
 function's exception table) is a path too, from the call that throws. Calls into the routines
-that only end the program (abort, glibc's fatal-error exits and the
-functions that cannot return and whose every path leads into one of
-them) are left out: the
+that only end the program (abort, glibc's fatal-error exits,
+libstdc++'s `std::terminate` and `__cxa_call_terminate`, whose terminate
+handler is not followed, and the functions that cannot return and whose
+every path leads into one of them) are left out: the
 line then reads `stack-nonfatal` or `inserted-nonfatal`, and pork adds
 the assumption `the fatal-error path is not taken` to the verdict
 (`--count-fatal-paths` walks them instead). In `operator new`, the call of

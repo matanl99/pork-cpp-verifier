@@ -5409,7 +5409,11 @@ to a neighbouring object plus a displacement is not seen: the assumption
 names that only rtld's stores write the slot (it lies in the loader's
 RELRO data, which only start-up code can write). Any other call through
 a pointer stays unknown. glibc's fatal-error exits include
-the loader's _dl_fatal_printf. A call through glibc's __rtld_mutex_lock
+the loader's _dl_fatal_printf, and libstdc++'s std::terminate
+(_ZSt9terminatev) and __cxa_call_terminate, by those exported names
+only: they call the terminate handler, which std::set_terminate may
+change and which is not followed. (__cxxabiv1::__terminate, which they
+call, has no exported name; another path into it stays unknown.) A call through glibc's __rtld_mutex_lock
 or __rtld_mutex_unlock (the slots into which rtld stores the address of
 pthread_mutex_lock or pthread_mutex_unlock, looked up by name and
 version), directly or through a register loaded from the slot, counts

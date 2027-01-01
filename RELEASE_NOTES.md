@@ -42,6 +42,8 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   counts the larger of the two values the loader stores there (lines get
   `-rtldmalloc`, an assumption
   pork names), and the loader's `_dl_fatal_printf` is a fatal-error exit.
+  So are libstdc++'s `std::terminate` and `__cxa_call_terminate`; the
+  terminate handler they call is not followed.
   Calls through the loader's mutex hooks (`__rtld_mutex_lock`,
   `__rtld_mutex_unlock`) count the values the loader stores there, its
   no-op stub or libc's `pthread_mutex_lock`/`_unlock` (lines get
