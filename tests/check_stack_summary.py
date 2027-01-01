@@ -1185,6 +1185,106 @@ REASONS = {
 # that does not start as zero; OTHER, free looked up by another routine
 # than malloc (so the malloc lookup is no lookup by name we know);
 # VERSION, the lookups name another symbol version than GLIBC_2.2.5.
+# A jump table whose index is the difference of two masked alignments, as
+# in glibc's SSE string compare: 15 + (a & 15) - (b & 15) after a swap that
+# makes b > a, so 0..14; every pair is run to the jump. Entries past the
+# table point outside the function. NOCMP: no compare (0..30); WRONG: the
+# compare the other way round (16..30); ENTER: a jump enters after the
+# compare.
+JUMP_TABLE = r"""
+    .text
+    .globl cmpjt
+    .type cmpjt, @function
+cmpjt:
+    .cfi_startproc
+.ifdef ENTER
+    test %rdx, %rdx
+    jne .Lenter
+.endif
+    mov %esi, %ecx
+    mov %edi, %eax
+    and $0xf, %ecx
+    and $0xf, %eax
+.ifndef NOCMP
+    cmp %eax, %ecx
+    je .Leq
+.ifdef WRONG
+    jb .Lgo
+.else
+    ja .Lgo
+.endif
+    xchg %eax, %ecx
+.endif
+.Lgo:
+    movdqa (%rdi), %xmm2
+.Lenter:
+    lea 0xf(%rax), %r9
+    sub %rcx, %r9
+    lea .Ltab(%rip), %r10
+    movslq (%r10,%r9,4), %r9
+    lea (%r10,%r9,1), %r10
+    jmp *%r10
+.Leq:
+    ret
+.Lt0:
+    ret
+.Lt1:
+    ret
+.Lt2:
+    ret
+.Lt3:
+    ret
+.Lt4:
+    ret
+.Lt5:
+    ret
+.Lt6:
+    ret
+.Lt7:
+    ret
+.Lt8:
+    ret
+.Lt9:
+    ret
+.Lt10:
+    ret
+.Lt11:
+    ret
+.Lt12:
+    ret
+.Lt13:
+    ret
+.Lt14:
+    sub $512, %rsp
+    add $512, %rsp
+    ret
+    .cfi_endproc
+    .size cmpjt, .-cmpjt
+
+    .section .rodata
+    .p2align 2
+.Ltab:
+    .long .Lt0-.Ltab
+    .long .Lt1-.Ltab
+    .long .Lt2-.Ltab
+    .long .Lt3-.Ltab
+    .long .Lt4-.Ltab
+    .long .Lt5-.Ltab
+    .long .Lt6-.Ltab
+    .long .Lt7-.Ltab
+    .long .Lt8-.Ltab
+    .long .Lt9-.Ltab
+    .long .Lt10-.Ltab
+    .long .Lt11-.Ltab
+    .long .Lt12-.Ltab
+    .long .Lt13-.Ltab
+    .long .Lt14-.Ltab
+    .fill 16, 4, 0x10000000
+
+    .section .note.GNU-stack,"",@progbits
+"""
+
+
 RTLD = r"""
     .text
     .globl __tls_get_addr
@@ -1529,6 +1629,13 @@ def main():
         versioned = subprocess.run([sys.executable, "-I", str(TOOL), "--lib", str(tmp / "libu.so"),
                                     "--lib", str(tmp / "libv.so"), "--inserted", "thing", *VERSIONED_EXPECT],
                                    capture_output=True, text=True)
+        (tmp / "jt.s").write_text(JUMP_TABLE)
+        table = {}
+        for variant in (False, "NOCMP", "WRONG", "ENTER"):
+            subprocess.run([cc, "-shared", "-nostdlib", "-o", str(tmp / "libjt.so")] +
+                           ([f"-Wa,--defsym,{variant}=1"] if variant else []) + [str(tmp / "jt.s")], check=True)
+            table[variant] = subprocess.run([sys.executable, "-I", str(TOOL), "--lib", str(tmp / "libjt.so"),
+                                             "cmpjt"], capture_output=True, text=True)
         (tmp / "g.s").write_text(GOT_SRC)
         subprocess.run([cc, "-shared", "-nostdlib", "-o", str(tmp / "libg.so"), str(tmp / "g.s")], check=True)
         slot_call = subprocess.run([sys.executable, "-I", str(TOOL), "--lib", str(tmp / "libg.so"), "got_throw"],
@@ -1585,6 +1692,15 @@ def main():
             failures.append(f"{name} (fatal path): expected {want}, got {lines.get(name)}")
     if lines.get("inserted") != (FATAL_EXPECT["alloc"][0], "inserted-nonfatal"):
         failures.append(f"inserted (fatal path): got {lines.get('inserted')}")
+    # Index 14 (a = 0, b = 15) reaches the target that takes 512 bytes (+ 128).
+    if "stack cmpjt 640" not in table[False].stdout.splitlines():
+        failures.append(f"cmpjt: the table jump should be bounded: {table[False].stdout.strip()} "
+                        f"{table[False].stderr.strip()}")
+    for variant, why in (("NOCMP", "which is no instruction of the function"),
+                         ("WRONG", "which is no instruction of the function"),
+                         ("ENTER", "enters the index computation")):
+        if "stack cmpjt" in table[variant].stdout or why not in table[variant].stderr:
+            failures.append(f"cmpjt ({variant}): should be unknown ({why}): {table[variant].stderr.strip()}")
     if "stack-nonfatal got_throw 216" not in slot_call.stdout.splitlines() or \
             "throws got_throw" not in slot_call.stdout.splitlines():
         failures.append(f"got_throw: a call through a slot of a routine that cannot return ends the path: "

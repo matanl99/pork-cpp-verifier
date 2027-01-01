@@ -42,7 +42,15 @@ which no jump enters, builds R as a base taken with `lea X(%rip)` plus an
 index bounded by `and $m` and shifted by a constant, using only
 instructions that write nothing but their last operand: every target
 base + k << s, k = 0..m, shall be an instruction of the function, and is
-treated as a jump inside it.
+treated as a jump inside it. Otherwise, when the index comes from two
+registers masked by `and $m` (the nearest two masks above the jump, as in
+glibc's SSE string compare: the difference of two alignments, with a
+compare and a swap on one path), every pair of masked values, at most
+256, is run from the masks to the jump through cmp, the conditional
+jumps, xchg, mov, lea, sub and a load `movslq (%T,%I,4)` from a table of
+offsets; each path that reaches the jump gives one target, which shall be
+an instruction of the function. No other jump may enter that code after
+the first mask, and the function may have no other computed jump.
 
 A function pointer passed as an argument is followed: the walk knows
 which registers hold the address of a function (`lea f(%rip)`, a copy, a
@@ -247,6 +255,11 @@ def trap(op):
 def operands(args):
     """The operands of an instruction, without objdump's `# address <symbol>` note."""
     return args.split("#", 1)[0].strip()
+
+
+def canon(name):
+    """The 64-bit register a register name is part of, or None."""
+    return next((k for k, v in ALIASES.items() if name in v), None)
 
 
 def signed(value):
@@ -1244,6 +1257,160 @@ class Walker:
         last = ins[2].split("#", 1)[0].rsplit(",", 1)[-1].strip()
         return last if last.startswith("%") else None
 
+    def enumerated_targets(self, lib, code, i, start, end):
+        """The targets of `jmp *%R` at code[i] whose index comes from two
+        registers masked by `and $m` (glibc's SSE string compare: the
+        difference of two alignments, one swap on one path): every pair of
+        masked values, at most 256, is run from the masks to the jump
+        through cmp, the conditional jumps, xchg, mov, lea, sub and a load
+        `movslq (%T,%I,4),%D` from the table, each path to the jump giving
+        one target. Unknown unless the two masks are the nearest above the
+        jump, no other jump enters the code after the first, every path
+        that reaches the jump gives a known target, and every target is an
+        instruction of this function."""
+        at, op, args = code[i]
+        jm = re.match(r"\*(%\w+)$", args.replace("notrack ", "").strip())
+        if not jm or canon(jm.group(1)) is None:
+            raise Unknown(f"indirect {op} at {lib.short}+{at:#x}")
+        index = {ins[0]: k for k, ins in enumerate(code)}
+        # The two masks nearest above the jump.
+        masks, k = [], i - 1
+        while k >= 0 and len(masks) < 2 and i - k <= 64:
+            mm = re.match(r"\$(0x[0-9a-f]+|\d+),(%\w+)$", operands(code[k][2]))
+            if code[k][1] in ("and", "andl", "andq") and mm and canon(mm.group(2)) is not None and \
+                    not mm.group(2).endswith(("w", "b", "l", "h")) and \
+                    canon(mm.group(2)) not in [r for r, _, _ in masks]:
+                masks.append((canon(mm.group(2)), int(mm.group(1), 0), k))
+            k -= 1
+        if len(masks) < 2:
+            raise Unknown(f"the index of the jump at {lib.short}+{at:#x} has no two masks above it")
+        (ra, ma, ka), (rb, mb, kb) = masks
+        first, second = min(ka, kb), max(ka, kb)
+        if (ma + 1) * (mb + 1) > 256:
+            raise Unknown(f"the masks above the jump at {lib.short}+{at:#x} give more than 256 pairs")
+        for k in range(first + 1, second):
+            if canon(self.written(code[k]) or "") in (ra, rb) or not (plain(code[k][1]) or
+                                                                       code[k][1].startswith(("cmp", "test"))):
+                raise Unknown(f"a masked register may change between the masks above {lib.short}+{at:#x}")
+        # No jump from elsewhere enters the code after the first mask.
+        low, high = code[first][0], at
+        for ins in code:
+            if ins[1].startswith("j") and not ins[2].startswith("*"):
+                to = int(ins[2].split()[0], 16)
+                if low < to <= high and not (low <= ins[0] <= high):
+                    raise Unknown(f"the jump at {lib.short}+{ins[0]:#x} enters the index computation of the "
+                                  f"jump at {lib.short}+{at:#x}")
+            elif ins[1].startswith("j") and ins[0] != at:
+                raise Unknown(f"another computed jump in the function, at {lib.short}+{ins[0]:#x}")
+        if any(low < to <= high for to in lib.branch_targets() if not any(
+                ins[1].startswith("j") and not ins[2].startswith("*") and int(ins[2].split()[0], 16) == to
+                for ins in code)):
+            raise Unknown(f"a jump from outside the function enters the index computation of "
+                          f"{lib.short}+{at:#x}")
+        targets = set()
+        for a in range(ma + 1):
+            for b in range(mb + 1):
+                regs = {ra: a, rb: b}
+                flags, k, steps = None, second + 1, 0
+                while True:
+                    steps += 1
+                    if steps > 256 or k >= len(code):
+                        raise Unknown(f"the index computation of {lib.short}+{at:#x} does not reach the jump")
+                    a2, o2, args2 = code[k]
+                    ops = operands(args2)
+                    if k == i:
+                        t = regs.get(canon(jm.group(1)))
+                        if t is None:
+                            raise Unknown(f"the jump at {lib.short}+{at:#x} uses a register not known on a path")
+                        targets.add(t)
+                        break
+                    if o2.startswith("j"):
+                        cond = o2.split()[0]
+                        if cond in ("jmp", "jmpq"):
+                            taken = True
+                        else:
+                            if flags is None:
+                                raise Unknown(f"the branch at {lib.short}+{a2:#x} tests flags not known")
+                            zf, cf = flags
+                            taken = {"je": zf, "jz": zf, "jne": not zf, "jnz": not zf, "ja": not cf and not zf,
+                                     "jnbe": not cf and not zf, "jae": not cf, "jnb": not cf, "jb": cf,
+                                     "jc": cf, "jbe": cf or zf, "jna": cf or zf}.get(cond)
+                            if taken is None:
+                                raise Unknown(f"the branch at {lib.short}+{a2:#x} ('{cond}') is not followed")
+                        if not taken:
+                            k += 1
+                            continue
+                        to = int(args2.split()[0], 16)
+                        if not (low < to <= high):
+                            break  # leaves: this path does not reach the jump
+                        k = index[to]
+                        continue
+                    rr = re.match(r"(%\w+),(%\w+)$", ops)
+                    if o2.startswith("cmp") and rr:
+                        x, y = regs.get(canon(rr.group(1))), regs.get(canon(rr.group(2)))
+                        flags = None if x is None or y is None else (x == y, x > y)  # flags of y - x
+                    elif o2.startswith("xchg") and rr:
+                        x, y = canon(rr.group(1)), canon(rr.group(2))
+                        vx, vy = regs.pop(x, None), regs.pop(y, None)
+                        if vy is not None:
+                            regs[x] = vy
+                        if vx is not None:
+                            regs[y] = vx
+                    elif o2 in ("mov", "movl", "movq") and rr:
+                        v = regs.get(canon(rr.group(1)))
+                        regs.pop(canon(rr.group(2)), None)
+                        if v is not None:
+                            regs[canon(rr.group(2))] = v
+                    elif o2.startswith("sub") and rr:
+                        x, y = regs.get(canon(rr.group(1))), regs.get(canon(rr.group(2)))
+                        regs.pop(canon(rr.group(2)), None)
+                        if x is not None and y is not None:
+                            regs[canon(rr.group(2))] = (y - x) % (1 << 64)
+                        flags = None
+                    elif o2.startswith("lea"):
+                        lr = re.match(r"(-?0x[0-9a-f]+|-?\d+)?\((%\w+)(?:,(%\w+),(\d))?\),(%\w+)$", ops)
+                        rip = re.search(r"\(%rip\)[^#]*#\s*([0-9a-f]+)", args2)
+                        dest = canon(self.written(code[k]) or "")
+                        v = None
+                        if rip:
+                            v = int(rip.group(1), 16)
+                        elif lr and lr.group(2) != "%rip":
+                            x = regs.get(canon(lr.group(2)))
+                            y = regs.get(canon(lr.group(3))) if lr.group(3) else 0
+                            if x is not None and y is not None:
+                                v = (x + int(lr.group(1) or "0", 0) + y * int(lr.group(4) or 1)) % (1 << 64)
+                        regs.pop(dest, None)
+                        if v is not None:
+                            regs[dest] = v
+                    elif o2 == "movslq":
+                        lr = re.match(r"\((%\w+),(%\w+),4\),(%\w+)$", ops)
+                        x = regs.get(canon(lr.group(1))) if lr else None
+                        y = regs.get(canon(lr.group(2))) if lr else None
+                        dest = canon(self.written(code[k]) or "")
+                        regs.pop(dest, None)
+                        if x is not None and y is not None:
+                            found = lib.section_bytes((x + 4 * y) % (1 << 64))
+                            if found is None or found[1] + 4 > found[2]:
+                                raise Unknown(f"the table entry {x + 4 * y:#x} of the jump at {lib.short}+{at:#x} "
+                                              "is not in the file")
+                            entry = int.from_bytes(found[0][found[1]:found[1] + 4], "little", signed=True)
+                            regs[dest] = entry % (1 << 64)
+                    else:
+                        dest = canon(self.written(code[k]) or "")
+                        if not plain(o2) and not o2.startswith(("test", "pcmp", "movdqa", "movdqu", "pmovmsk")):
+                            raise Unknown(f"'{o2} {args2}' at {lib.short}+{a2:#x} in the index computation of "
+                                          f"the jump at {lib.short}+{at:#x}")
+                        regs.pop(dest, None)
+                        if o2.startswith(("add", "sub", "and", "or", "xor", "test", "shl", "shr", "sar", "sal")):
+                            flags = None
+                    k += 1
+        starts = {c[0] for c in code}
+        for t in sorted(targets):
+            if not (start <= t < end) or t not in starts:
+                raise Unknown(f"the jump at {lib.short}+{at:#x} can reach {t:#x}, which is no instruction "
+                              "of the function")
+        return sorted(targets)
+
     def computed_targets(self, lib, code, i, start, end):
         """The targets of `jmp *%R` at code[i]: R = base + (index << s), with
         base taken by `lea X(%rip)`, the index bounded by `and $m` (0..m), in
@@ -1451,8 +1618,12 @@ class Walker:
                     try:
                         computed, targets, local = self.computed(lib, code, i, start, end, name), [], False
                     except Unknown as e:
-                        raise Unknown(f"the values of the register the jmp at {lib.short}+{at:#x} uses are not "
-                                      f"known on every path to it ({e})") from None
+                        try:
+                            computed = self.enumerated_targets(lib, code, i, start, end)
+                            targets, local = [], False
+                        except Unknown as e2:
+                            raise Unknown(f"the values of the register the jmp at {lib.short}+{at:#x} uses are "
+                                          f"not known on every path to it ({e}; {e2})") from None
                 elif targets is None:
                     where = self.target(lib, code[i], start, end)
                     targets = [where] if where is not None else []

@@ -44,6 +44,9 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   pork names), and the loader's `_dl_fatal_printf` is a fatal-error exit.
   So are libstdc++'s `std::terminate` and `__cxa_call_terminate`; the
   terminate handler they call is not followed.
+  A jump table whose index is the difference of two masked values (glibc's
+  SSE string compare) is followed: each pair of values is run to the jump,
+  so only the entries it can reach are read.
   Calls through the loader's mutex hooks (`__rtld_mutex_lock`,
   `__rtld_mutex_unlock`) count the values the loader stores there, its
   no-op stub or libc's `pthread_mutex_lock`/`_unlock` (lines get
