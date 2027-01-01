@@ -32,9 +32,11 @@ TEST(LibraryOrigin, NamespaceDeclarationAndDefinitionAreIndependent) {
     template<> bool std::less<Key>::operator()(Key, Key) const { return false; }
     void local() {}
   )";
+  // The AST keeps pointers into the mapped content, so it must outlive the
+  // AST (the buffers are not copied).
+  const tooling::FileContentMappings files{{"origin.h", header}};
   auto ast = tooling::buildASTFromCodeWithArgs(source, {"-std=c++23"}, "input.cpp", "clang-tool",
-      std::make_shared<PCHContainerOperations>(), tooling::getClangStripDependencyFileAdjuster(),
-      {{"origin.h", header}});
+      std::make_shared<PCHContainerOperations>(), tooling::getClangStripDependencyFileAdjuster(), files);
   ASSERT_TRUE(ast);
   ASSERT_FALSE(ast->getDiagnostics().hasErrorOccurred());
   unsigned checked = 0;
@@ -94,9 +96,11 @@ TEST(LibraryOrigin, EachDeclarationHasOneOrigin) {
     template<> struct std::hash<Key> { int operator()(Key) const { return 1; } };
     void local() {}
   )";
+  // The AST keeps pointers into the mapped content, so it must outlive the
+  // AST (the buffers are not copied).
+  const tooling::FileContentMappings files{{"origin.h", header}};
   auto ast = tooling::buildASTFromCodeWithArgs(source, {"-std=c++23"}, "input.cpp", "clang-tool",
-      std::make_shared<PCHContainerOperations>(), tooling::getClangStripDependencyFileAdjuster(),
-      {{"origin.h", header}});
+      std::make_shared<PCHContainerOperations>(), tooling::getClangStripDependencyFileAdjuster(), files);
   ASSERT_TRUE(ast);
   ASSERT_FALSE(ast->getDiagnostics().hasErrorOccurred());
   std::map<std::string, Origin> seen;
