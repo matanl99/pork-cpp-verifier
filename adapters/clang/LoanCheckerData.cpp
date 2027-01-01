@@ -1,5 +1,7 @@
 // The loan model's checker: data() on a vector, span or view.
 #include "LibraryOrigin.hpp"
+#include "Intrinsics.hpp"
+#include "VectorPlace.hpp"
 #include "VectorSwap.hpp"
 #include "ArrayOwnerCache.hpp"
 #include "OwnerConsumption.hpp"
@@ -1184,6 +1186,12 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
   // STN-17 (memset over the whole object): a write of the whole x. The argument
   // `&x` and its conversion to void* are not read.
   if (memsetParts_.contains(st)) return;
+  // STN-273: a vector load at a position in a buffer gives a vector, which
+  // holds no loan; the position's own nodes read the buffer as they are.
+  if (const auto* c = dyn_cast<CallExpr>(st); c != nullptr && intrinsicCall(*c, fd_.getASTContext()))
+    if (auto mem = memoryIntrinsic(c->getDirectCallee()->getName());
+        mem && !mem->store && mem->pointer < c->getNumArgs() && vectorPlace(c->getArg(mem->pointer), fd_.getASTContext()))
+      return;
   if (const auto* c = dyn_cast<CallExpr>(st))
     if (auto m = wholeWrite(*c)) {
       for (const PlaceRef& r : places(m->second, s)) changeParts(r.place, m->second->getType(), st, s);

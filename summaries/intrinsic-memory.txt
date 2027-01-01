@@ -1,0 +1,94 @@
+# The x86 loads and stores without an aligned address that STN-273 allows
+# at a position in a buffer (SLV-262 translates them).
+#
+#   load <bytes> <form> <pointer argument> <intrinsic>
+#   store <bytes> <form> <pointer argument> <intrinsic>
+#
+# form: whole (all of the vector), low (the low bytes; a load zeroes the
+# other lanes), high (the high bytes of the vector, for a store),
+# broadcast (a load of one element or block repeated in every one),
+# merge-low and merge-high (a load into that half of the vector argument,
+# the other half kept). The pointer argument counts from 0; for a store
+# the vector is the other argument.
+#
+# Aligned forms are listed as `aligned <intrinsic> <unaligned form or ->`,
+# so that the reason can name the form to write.
+load 16 whole 0 _mm_loadu_ps
+load 16 whole 0 _mm_loadu_pd
+load 16 whole 0 _mm_loadu_si128
+load 16 whole 0 _mm_lddqu_si128
+load 32 whole 0 _mm256_loadu_ps
+load 32 whole 0 _mm256_loadu_pd
+load 32 whole 0 _mm256_loadu_si256
+load 32 whole 0 _mm256_lddqu_si256
+load 64 whole 0 _mm512_loadu_ps
+load 64 whole 0 _mm512_loadu_pd
+load 64 whole 0 _mm512_loadu_si512
+load 2 low 0 _mm_loadu_si16
+load 4 low 0 _mm_loadu_si32
+load 8 low 0 _mm_loadu_si64
+load 8 low 0 _mm_loadl_epi64
+load 4 low 0 _mm_load_ss
+load 8 low 0 _mm_load_sd
+load 4 broadcast 0 _mm_load1_ps
+load 8 broadcast 0 _mm_load1_pd
+load 4 broadcast 0 _mm_broadcast_ss
+load 4 broadcast 0 _mm256_broadcast_ss
+load 8 broadcast 0 _mm256_broadcast_sd
+load 16 broadcast 0 _mm256_broadcast_ps
+load 16 broadcast 0 _mm256_broadcast_pd
+load 8 merge-low 1 _mm_loadl_pd
+load 8 merge-high 1 _mm_loadh_pd
+load 8 merge-low 1 _mm_loadl_pi
+load 8 merge-high 1 _mm_loadh_pi
+store 16 whole 0 _mm_storeu_ps
+store 16 whole 0 _mm_storeu_pd
+store 16 whole 0 _mm_storeu_si128
+store 32 whole 0 _mm256_storeu_ps
+store 32 whole 0 _mm256_storeu_pd
+store 32 whole 0 _mm256_storeu_si256
+store 64 whole 0 _mm512_storeu_ps
+store 64 whole 0 _mm512_storeu_pd
+store 64 whole 0 _mm512_storeu_si512
+store 2 low 0 _mm_storeu_si16
+store 4 low 0 _mm_storeu_si32
+store 8 low 0 _mm_storeu_si64
+store 8 low 0 _mm_storel_epi64
+store 4 low 0 _mm_store_ss
+store 8 low 0 _mm_store_sd
+store 8 low 0 _mm_storel_pd
+store 8 low 0 _mm_storel_pi
+store 8 high 0 _mm_storeh_pd
+store 8 high 0 _mm_storeh_pi
+aligned _mm_load_ps _mm_loadu_ps
+aligned _mm_load_pd _mm_loadu_pd
+aligned _mm_load_si128 _mm_loadu_si128
+aligned _mm_loadr_ps -
+aligned _mm_loadr_pd -
+aligned _mm256_load_ps _mm256_loadu_ps
+aligned _mm256_load_pd _mm256_loadu_pd
+aligned _mm256_load_si256 _mm256_loadu_si256
+aligned _mm512_load_ps _mm512_loadu_ps
+aligned _mm512_load_pd _mm512_loadu_pd
+aligned _mm512_load_si512 _mm512_loadu_si512
+aligned _mm_store_ps _mm_storeu_ps
+aligned _mm_store_pd _mm_storeu_pd
+aligned _mm_store_si128 _mm_storeu_si128
+aligned _mm_store1_ps -
+aligned _mm_store1_pd -
+aligned _mm_storer_ps -
+aligned _mm_storer_pd -
+aligned _mm256_store_ps _mm256_storeu_ps
+aligned _mm256_store_pd _mm256_storeu_pd
+aligned _mm256_store_si256 _mm256_storeu_si256
+aligned _mm512_store_ps _mm512_storeu_ps
+aligned _mm512_store_pd _mm512_storeu_pd
+aligned _mm512_store_si512 _mm512_storeu_si512
+aligned _mm_stream_ps -
+aligned _mm_stream_pd -
+aligned _mm_stream_si128 -
+aligned _mm_stream_load_si128 -
+aligned _mm256_stream_ps -
+aligned _mm256_stream_pd -
+aligned _mm256_stream_si256 -
+aligned _mm256_stream_load_si256 -

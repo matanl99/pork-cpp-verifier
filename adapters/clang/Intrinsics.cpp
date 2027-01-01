@@ -6,6 +6,8 @@
 #include <clang/Lex/Lexer.h>
 
 #include <map>
+#include <string>
+#include <vector>
 #include <unordered_set>
 
 namespace pork {
@@ -100,10 +102,74 @@ std::optional<std::optional<std::string>> intrinsicCall(const CallExpr& c, const
   if (!resourceHeader(fd->getLocation(), sm) || !fd->getDeclContext()->getRedeclContext()->isFileContext())
     return std::nullopt;
   if (valueIntrinsic(name)) return std::optional<std::string>{};
-  std::string why = takesPointer(*fd) ? "it reads or writes through a pointer (loads and stores are a later step) (STN-269)"
+  if (auto unaligned = alignedIntrinsic(name))
+    return std::optional<std::string>{
+        "calls the intrinsic '" + name + "', which requires an aligned address, which is not known for a buffer's data" +
+        (unaligned->empty() ? std::string() : " (write '" + *unaligned + "')") + " (STN-273)"};
+  std::string why = takesPointer(*fd) ? "it reads or writes through a pointer, other than the loads and stores at a position in a buffer (STN-273) (STN-269)"
                     : fd->getReturnType()->isVectorType() ? "its result has undefined lanes (STN-269, STN-15)"
                                                           : "it reads or writes processor state (STN-269)";
   return std::optional<std::string>{"calls the intrinsic '" + name + "', which is not a value operation: " + why};
+}
+
+namespace {
+
+struct MemoryTables {
+  std::map<std::string, MemoryIntrinsic, std::less<>> unaligned;
+  std::map<std::string, std::string, std::less<>> aligned;
+};
+
+const MemoryTables& memoryTables() {
+  static const MemoryTables tables = [] {
+    MemoryTables out;
+    std::string_view text = intrinsicMemoryText();
+    while (!text.empty()) {
+      auto end = text.find('\n');
+      std::string_view line = text.substr(0, end);
+      text = end == std::string_view::npos ? std::string_view{} : text.substr(end + 1);
+      if (line.empty() || line.starts_with('#')) continue;
+      std::vector<std::string> w;
+      for (std::size_t at = 0; at < line.size();) {
+        std::size_t stop = line.find(' ', at);
+        if (stop == std::string_view::npos) stop = line.size();
+        if (stop > at) w.emplace_back(line.substr(at, stop - at));
+        at = stop + 1;
+      }
+      if (w.size() == 3 && w[0] == "aligned") {
+        out.aligned.emplace(w[1], w[2] == "-" ? std::string() : w[2]);
+        continue;
+      }
+      if (w.size() != 5 || (w[0] != "load" && w[0] != "store")) continue;  // the list's test rejects these
+      static const std::map<std::string, MemoryIntrinsic::Form, std::less<>> forms = {
+          {"whole", MemoryIntrinsic::Form::whole},         {"low", MemoryIntrinsic::Form::low},
+          {"high", MemoryIntrinsic::Form::high},           {"broadcast", MemoryIntrinsic::Form::broadcast},
+          {"merge-low", MemoryIntrinsic::Form::mergeLow},  {"merge-high", MemoryIntrinsic::Form::mergeHigh}};
+      auto form = forms.find(w[2]);
+      if (form == forms.end()) continue;
+      MemoryIntrinsic m;
+      m.store = w[0] == "store";
+      m.bytes = static_cast<unsigned>(std::stoul(w[1]));
+      m.form = form->second;
+      m.pointer = static_cast<unsigned>(std::stoul(w[3]));
+      out.unaligned.emplace(w[4], m);
+    }
+    return out;
+  }();
+  return tables;
+}
+
+}  // namespace
+
+std::optional<MemoryIntrinsic> memoryIntrinsic(std::string_view name) {
+  const auto& t = memoryTables().unaligned;
+  if (auto it = t.find(name); it != t.end()) return it->second;
+  return std::nullopt;
+}
+
+std::optional<std::string> alignedIntrinsic(std::string_view name) {
+  const auto& t = memoryTables().aligned;
+  if (auto it = t.find(name); it != t.end()) return it->second;
+  return std::nullopt;
 }
 
 }  // namespace pork

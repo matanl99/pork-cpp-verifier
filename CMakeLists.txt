@@ -139,6 +139,10 @@ configure_file(adapters/clang/ValueIntrinsics.cpp.in ${CMAKE_CURRENT_BINARY_DIR}
 configure_file(summaries/x86_builtins.txt ${CMAKE_CURRENT_BINARY_DIR}/generated/x86_builtins.txt COPYONLY)
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/summaries/x86_builtins.txt PORK_X86_BUILTINS)
 configure_file(adapters/clang/X86Builtins.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/X86Builtins.cpp @ONLY)
+# summaries/intrinsic-memory.txt is built into the binary (STN-273, the loads and stores at a position).
+configure_file(summaries/intrinsic-memory.txt ${CMAKE_CURRENT_BINARY_DIR}/generated/intrinsic-memory.txt COPYONLY)
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/summaries/intrinsic-memory.txt PORK_INTRINSIC_MEMORY)
+configure_file(adapters/clang/IntrinsicMemory.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/IntrinsicMemory.cpp @ONLY)
 add_library(pork_clang STATIC
   ${throw_tables}
   adapters/clang/LocalCheck.cpp
@@ -148,8 +152,10 @@ add_library(pork_clang STATIC
   adapters/clang/Attributes.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/generated/KnownAttributes.cpp
   adapters/clang/Intrinsics.cpp
+  adapters/clang/VectorPlace.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/generated/ValueIntrinsics.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/generated/X86Builtins.cpp
+  ${CMAKE_CURRENT_BINARY_DIR}/generated/IntrinsicMemory.cpp
   adapters/clang/LockRegions.cpp
   adapters/clang/CheckerStatements.cpp
   adapters/clang/CheckerStreams.cpp
@@ -412,9 +418,10 @@ include(GoogleTest)
 gtest_discover_tests(pork_unit_tests)
 # Exercise the adapter without pulling Clang into the core unit tests.
 add_executable(pork_clang_tests tests/clang/FlowBuildTest.cpp tests/clang/LibraryOriginTest.cpp
-  tests/clang/TranslationHarnessTest.cpp tests/clang/StackGraphTest.cpp)
+  tests/clang/TranslationHarnessTest.cpp tests/clang/StackGraphTest.cpp tests/clang/IntrinsicMemoryTest.cpp)
 target_link_libraries(pork_clang_tests PRIVATE pork_clang GTest::gtest_main)
-target_compile_definitions(pork_clang_tests PRIVATE PORK_INCLUDE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_definitions(pork_clang_tests PRIVATE PORK_INCLUDE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/include"
+  PORK_CLANG_RESOURCE_DIR="${PORK_CLANG_RESOURCE_DIR}")
 add_dependencies(pork_clang_tests exit_plans)
 gtest_discover_tests(pork_clang_tests)
 add_test(NAME throw_tables COMMAND Python3::Interpreter -I

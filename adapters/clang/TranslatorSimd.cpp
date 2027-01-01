@@ -6,6 +6,7 @@
 #include "Translator.hpp"
 #include "VectorTypes.hpp"
 #include "Intrinsics.hpp"
+#include "VectorPlace.hpp"
 
 #include <clang/Lex/Lexer.h>
 
@@ -285,6 +286,72 @@ std::optional<Text> Translator::simdExpr(const Expr* e) {
 // A call of an intrinsic of clang's headers (STN-269 lists it): its body,
 // `{ return E; }`, with the parameters bound to the arguments where the
 // call stands. A builtin of the body has no model yet.
+// SLV-262: a vector load at a position k of a buffer (STN-273). In
+// mathematical integers, 0 <= k and k + n / e <= the buffer's size, checked
+// before the position is formed; then a copy of the n bytes as the
+// instruction reads them (little-endian: lane 0 at the lowest address).
+// No assumption: the header's body is not used.
+Text Translator::vectorLoad(const CallExpr& c, const MemoryIntrinsic& m) {
+  std::string name = c.getDirectCallee()->getNameAsString();
+  auto place = vectorPlace(c.getArg(m.pointer), ctx_);
+  if (!place) return fail("the pointer argument of '" + name + "' " + place.error());
+  TRY(rt, cType(c.getType()));
+  TRY(b, expr(place->ref));
+  std::uint64_t e = static_cast<std::uint64_t>(ctx_.getTypeSizeInChars(place->element).getQuantity());
+  std::uint64_t vector = static_cast<std::uint64_t>(ctx_.getTypeSizeInChars(c.getType()).getQuantity());
+  if (e == 0 || m.bytes % e != 0 || m.bytes > vector) return fail("the load '" + name + "' from this buffer");
+  std::string base = place->span ? "(" + b + ").data" : "(" + b + ").v";
+  std::string size = place->span ? "(unsigned long long)(" + b + ").size" : std::to_string(place->length) + "ull";
+  std::string n = std::to_string(++loops_);
+  std::string k = "pork_vk" + n, v = "pork_vv" + n;
+  std::string message = quoted("vector load out of range");
+  std::string at = "0ull";
+  if (place->offset != nullptr) {
+    TRY(o, expr(place->offset));
+    bool sign = place->offset->getType()->isSignedIntegerType();
+    if (ctx_.getIntWidth(place->offset->getType()) > 64) {
+      // Checked in its own width: k past 2^64 - 1 is outside every buffer.
+      std::string t = sign ? "__int128" : "unsigned __int128";
+      at = "({ " + t + " pork_k = (" + t + ")(" + o + "); __CPROVER_assert(" + (sign ? "pork_k >= 0 && " : "") +
+           "pork_k <= (" + t + ")0xFFFFFFFFFFFFFFFFull, " + message + "); (unsigned long long)pork_k; })";
+    } else {
+      at = sign ? "({ long long pork_k = (long long)(" + o + "); __CPROVER_assert(pork_k >= 0, " + message +
+                      "); (unsigned long long)pork_k; })"
+                : "(unsigned long long)(" + o + ")";
+    }
+  }
+  byteDecls();
+  std::string count = std::to_string(m.bytes / e) + "ull";
+  std::string out = "({ unsigned long long " + k + " = " + at + "; __CPROVER_assert(" + k + " <= " + size + " && " +
+                    size + " - " + k + " >= " + count + ", " + message + "); ";
+  std::string from = "(const char*)(" + base + " + " + k + ")";
+  std::string bytes = std::to_string(m.bytes);
+  switch (m.form) {
+    case MemoryIntrinsic::Form::whole:
+      out += rt + " " + v + "; memcpy(&" + v + ", " + from + ", " + bytes + "); ";
+      break;
+    case MemoryIntrinsic::Form::low:
+      out += rt + " " + v + "; memset(&" + v + ", 0, sizeof " + v + "); memcpy(&" + v + ", " + from + ", " + bytes + "); ";
+      break;
+    case MemoryIntrinsic::Form::broadcast:
+      out += rt + " " + v + "; ";
+      for (std::uint64_t to = 0; to + m.bytes <= vector; to += m.bytes)
+        out += "memcpy((char*)&" + v + " + " + std::to_string(to) + ", " + from + ", " + bytes + "); ";
+      break;
+    case MemoryIntrinsic::Form::mergeLow:
+    case MemoryIntrinsic::Form::mergeHigh: {
+      if (c.getNumArgs() != 2) return fail("the load '" + name + "' with other arguments");
+      TRY(a, expr(c.getArg(m.pointer == 0 ? 1 : 0)));
+      std::string offset = m.form == MemoryIntrinsic::Form::mergeHigh ? std::to_string(vector - m.bytes) : "0";
+      out += rt + " " + v + " = " + a + "; memcpy((char*)&" + v + " + " + offset + ", " + from + ", " + bytes + "); ";
+      break;
+    }
+    case MemoryIntrinsic::Form::high:
+      return fail("the load '" + name + "'");
+  }
+  return out + v + "; })";
+}
+
 Text Translator::intrinsicInline(const CallExpr& c) {
   const FunctionDecl* fd = c.getDirectCallee();
   std::string name = fd->getNameAsString();

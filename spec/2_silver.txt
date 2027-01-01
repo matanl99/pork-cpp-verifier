@@ -5827,7 +5827,8 @@ the model of pshufd (`_mm_shuffle_epi32` is a macro over
 `_mm_getcsr()` and `_mm_undefined_ps()` are rejected by Stone in this step.
 
 SLV-262  Vector loads and stores in range
-Planned (the implementation follows STN-273). For a load or store of n
+In place for the loads STN-273 allows; stores are planned with STN-273's.
+For a load or store of n
 bytes at position k of a buffer b of elements of size e (STN-273), Silver
 shall prove, in mathematical integers (no wrap of k or of the sum), that
 0 <= k and k + n / e <= b.size() (for an array, its length; for a

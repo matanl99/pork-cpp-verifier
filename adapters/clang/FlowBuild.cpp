@@ -27,6 +27,8 @@
 #include "HandledExit.hpp"
 #include "LoanCheck.hpp"
 #include "Lookup.hpp"
+#include "Intrinsics.hpp"
+#include "VectorPlace.hpp"
 
 #include <clang/AST/ExprCXX.h>
 #include <clang/AST/ParentMap.h>
@@ -2483,6 +2485,28 @@ class Builder {
            library::systemDeclaration(*ctor->getConstructor()) && ctor->getConstructor()->getParent() == md.getParent();
   }
 
+  // STN-273: a vector load reads the bytes of b from position k as `b[k]`
+  // does: its value depends on the elements of b, on k and on the other
+  // arguments (a merging load's vector), not on the pointer alone.
+  std::optional<FlowValues> vectorLoad(const CallExpr& c) {
+    const ASTContext& ctx = fd_.getASTContext();
+    if (!intrinsicCall(c, ctx)) return std::nullopt;
+    auto mem = memoryIntrinsic(c.getDirectCallee()->getName());
+    if (!mem || mem->store || mem->pointer >= c.getNumArgs()) return std::nullopt;
+    auto at = vectorPlace(c.getArg(mem->pointer), ctx);
+    if (!at) return std::nullopt;
+    auto base = place(at->ref);
+    if (!base) {
+      fail("vector load from a buffer that is not a known place");
+      return FlowValues{};
+    }
+    FlowValues v = at->offset != nullptr ? eval(at->offset) : FlowValues{};
+    v.push_back(FlowValue::read(*base + "[*]"));
+    for (unsigned i = 0; i < c.getNumArgs(); ++i)
+      if (i != mem->pointer) append(v, eval(c.getArg(i)));
+    return v;
+  }
+
   FlowValues call(const CallExpr* c) {
     if (auto v = stdFunctionUse(*c)) return *v;  // BRZ-10
     const FunctionDecl* callee = c->getDirectCallee();
@@ -2518,6 +2542,7 @@ class Builder {
       return eval(op->getArg(0));
     }
     if (std::optional<FlowValues> r = resettingCall(c, *callee)) return *r;
+    if (std::optional<FlowValues> r = vectorLoad(*c)) return *r;
     if (library::inStdNamespace(*callee) && callee->getIdentifier() != nullptr && callee->getName() == "async")
       if (std::optional<FlowValues> r = taskCall(*c, llvm::ArrayRef<const Expr*>(c->getArgs(), c->getNumArgs()), true, "std::async"))
         return *r;

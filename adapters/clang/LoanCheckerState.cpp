@@ -1,5 +1,7 @@
 // The loan model's checker: the state and the loans, liveness per field, outer objects that may be the same, the function's summary.
 #include "Atomics.hpp"
+#include "Intrinsics.hpp"
+#include "VectorPlace.hpp"
 #include "LibraryOrigin.hpp"
 #include "LoanChecker.hpp"
 #include "LoanLiveness.hpp"
@@ -72,6 +74,19 @@ Reason LoanChecker::run(const CFG& cfg, AnalysisDeclContext& ac) {
         part(c->getArg(0));
         part(c->getArg(1));  // &x: a whole object without pointers (bufferWriteStmt), or a buffer
       }
+    // STN-273: a vector load at a position in a buffer. The casts above the
+    // position are no loans of their own; the position (`s.data() + k`,
+    // `&a[k]`) is read as it is, and the vector the load gives holds none.
+    if (const auto* c = dyn_cast<CallExpr>(st); c != nullptr && intrinsicCall(*c, fd_.getASTContext()))
+      if (auto mem = memoryIntrinsic(c->getDirectCallee()->getName()); mem && !mem->store && mem->pointer < c->getNumArgs())
+        if (auto place = vectorPlace(c->getArg(mem->pointer), fd_.getASTContext())) {
+          std::function<void(const Stmt*)> part = [&](const Stmt* x) {
+            if (x == nullptr || x == place->position) return;
+            memsetParts_.insert(x);
+            for (const Stmt* k : x->children()) part(k);
+          };
+          part(c->getArg(mem->pointer));
+        }
     for (const Stmt* k : st->children()) memsets(k);
   };
   memsets(fd_.getBody());

@@ -37,6 +37,7 @@
 #include "OwnerOrigins.hpp"
 #include "TypeRules.hpp"
 #include "VectorTypes.hpp"
+#include "Intrinsics.hpp"
 #include "VlaPointer.hpp"
 #include "Crtp.hpp"
 #include "LibraryOrigin.hpp"
@@ -643,6 +644,7 @@ class Checker {
     return expr(sub);
   }
   ExprPart exprEarlyForm(const Expr* e);
+  Reason vectorAccess(const CallExpr& c, const MemoryIntrinsic& m);  // STN-273
   ExprPart exprStream(const Expr* e, bool effectHere);
   ExprPart exprMemberCallForm(const Expr* e);
   ExprPart exprLambda(const Expr* e);

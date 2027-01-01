@@ -3,6 +3,7 @@
 // one file per group (the comments in the class name the file).
 #pragma once
 
+#include "Intrinsics.hpp"
 #include "LibraryOrigin.hpp"
 #include "CTranslate.hpp"
 #include "Lookup.hpp"
@@ -363,6 +364,7 @@ class Translator {
   Text simdType(const VectorType& v);
   std::optional<Text> simdExpr(const Expr* e);
   Text intrinsicInline(const CallExpr& c);
+  Text vectorLoad(const CallExpr& c, const MemoryIntrinsic& m);  // SLV-262
   std::vector<std::string> intrinsicStack_;  // the intrinsics being inlined, outermost first
   void simdWrap64();
   Text simdWrap(BinaryOperatorKind op, QualType et, const std::string& a, const std::string& b);

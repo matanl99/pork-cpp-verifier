@@ -35,14 +35,15 @@ __m256 swap_halves(__m256 a, __m256 b) { return _mm256_add_ps(_mm256_permute2f12
 // expect: stone
 int low_lane(__m256i a) { return _mm256_extract_epi32(a, 0); }
 
-// Not value operations.
-// rules: STN-269
-// expect: not-stone: calls the intrinsic '_mm_loadu_si128', which is not a value operation: it reads or writes through a pointer (loads and stores are a later step) (STN-269)
+// Not value operations. A load takes a position in a buffer (STN-273), not
+// a pointer parameter.
+// rules: STN-269, STN-273
+// expect: not-stone: the pointer argument of '_mm_loadu_si128' is not a position in a buffer named directly: b.data() + k, b.data() or &b[k] for a std::span or std::array b, also b + k or b for an array (a pointer parameter is no buffer: take a std::span) (STN-273)
 __m128i load(const __m128i* p) { return _mm_loadu_si128(p); }
 
 // A macro that is another name for a load is a load.
-// rules: STN-269
-// expect: not-stone: calls the intrinsic '_mm_load1_ps', which is not a value operation: it reads or writes through a pointer
+// rules: STN-269, STN-273
+// expect: not-stone: the pointer argument of '_mm_load1_ps' is not a position in a buffer
 __m128 load_alias(const float* p) { return _mm_load_ps1(p); }
 
 // rules: STN-269

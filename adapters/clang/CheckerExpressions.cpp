@@ -4,6 +4,7 @@
 #include "OwnerConsumption.hpp"
 #include "Checker.hpp"
 #include "Intrinsics.hpp"
+#include "VectorPlace.hpp"
 #include "PostIdentity.hpp"
 #include "LocalOwner.hpp"
 #include "FunctionPointer.hpp"
@@ -1092,6 +1093,7 @@ Checker::ExprPart Checker::exprCall(const Expr* e, bool effectHere) {
     // operation; its body is the header's, not judged here.
     if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && c->getStmtClass() == Stmt::CallExprClass)
       if (std::optional<Reason> r = intrinsicCall(*c, types_.context())) {
+        if (auto mem = memoryIntrinsic(c->getDirectCallee()->getName())) return Decided{vectorAccess(*c, *mem)};
         if (*r) return Decided{*r};
         return Decided{args(c->arguments())};
       }
@@ -1100,6 +1102,33 @@ Checker::ExprPart Checker::exprCall(const Expr* e, bool effectHere) {
     return Decided{callWith(*parts, effectHere)};
   }
   return std::nullopt;
+}
+
+// STN-273: a load at a position in a buffer (stores are a later step).
+// The buffer is read as b[k] is, and k too; the position's form and its
+// cast to the intrinsic's pointer type are the rule's, not expressions of
+// their own. The other arguments are values.
+Reason Checker::vectorAccess(const CallExpr& c, const MemoryIntrinsic& m) {
+  std::string name = "'" + c.getDirectCallee()->getName().str() + "'";
+  if (m.store)
+    return "calls the intrinsic " + name + ", a store into a buffer (stores at a position are a later step of STN-273)";
+  if (m.pointer >= c.getNumArgs()) return "calls the intrinsic " + name + " with too few arguments (STN-273)";
+  auto place = vectorPlace(c.getArg(m.pointer), types_.context());
+  if (!place) return "the pointer argument of " + name + " " + place.error() + " (STN-273)";
+  std::uint64_t size = static_cast<std::uint64_t>(types_.context().getTypeSizeInChars(place->element).getQuantity());
+  if (size == 0 || m.bytes % size != 0)
+    return "the intrinsic " + name + " reads " + std::to_string(m.bytes) + " bytes, not a whole number of elements of " +
+           place->element.getAsString() + " (STN-273)";
+  markRead(place->ref);
+  if (auto r = expr(place->ref)) return r;
+  if (place->offset != nullptr) {
+    markRead(place->offset);
+    if (auto r = expr(place->offset)) return r;
+  }
+  for (unsigned i = 0; i < c.getNumArgs(); ++i)
+    if (i != m.pointer)
+      if (auto r = expr(c.getArg(i))) return r;
+  return {};
 }
 
 Reason Checker::exprNew(const CXXNewExpr* n) {

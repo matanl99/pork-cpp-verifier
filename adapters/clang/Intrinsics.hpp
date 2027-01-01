@@ -27,4 +27,20 @@ std::string_view builtinIntrinsicsText();
 std::optional<std::string> builtinModel(std::string_view builtin);
 std::string_view builtinModelsText();
 
+// STN-273: a load or store without an aligned address, as data
+// (summaries/intrinsic-memory.txt): the bytes it moves, the form, and which
+// argument is the pointer.
+struct MemoryIntrinsic {
+  enum class Form { whole, low, high, broadcast, mergeLow, mergeHigh };
+  bool store = false;
+  unsigned bytes = 0;
+  Form form = Form::whole;
+  unsigned pointer = 0;
+};
+std::optional<MemoryIntrinsic> memoryIntrinsic(std::string_view name);
+// STN-273: a load or store that requires an aligned address: the
+// unaligned form to write instead ("" when there is none), or nothing.
+std::optional<std::string> alignedIntrinsic(std::string_view name);
+std::string_view intrinsicMemoryText();
+
 }  // namespace pork

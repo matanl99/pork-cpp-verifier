@@ -1280,7 +1280,10 @@ std::optional<Text> Translator::stdLibraryCall(const CallExpr& c, const Function
 Text Translator::call(const CallExpr& c) {
   if (calleeExit(c.getDirectCallee())) return fail("exceptional call outside a supported statement");
   // SLV-255: an x86 intrinsic, from its header body.
-  if (intrinsicCall(c, ctx_)) return intrinsicInline(c);
+  if (intrinsicCall(c, ctx_)) {
+    if (auto mem = memoryIntrinsic(c.getDirectCallee()->getName()); mem && !mem->store) return vectorLoad(c, *mem);
+    return intrinsicInline(c);
+  }
   if (auto r = callForm(c)) return *r;
   if (auto r = gcdLcmCall(c)) return *r;
   if (auto r = assignmentCall(c)) return *r;

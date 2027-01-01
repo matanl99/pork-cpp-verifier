@@ -16,6 +16,6 @@ int lane(v4i a, int k) { return a[k]; }
 // expect: silver: assuming the model of __builtin_ia32_pmovmskb128
 int find_byte(__m128i x, char c) { return _mm_movemask_epi8(_mm_cmpeq_epi8(x, _mm_set1_epi8(c))); }
 
-// rules: STN-269
-// expect: not-stone: calls the intrinsic '_mm_loadu_si128', which is not a value operation
+// rules: STN-273
+// expect: not-stone: the pointer argument of '_mm_loadu_si128' is not a position in a buffer named directly
 __m128i load(const __m128i* p) { return _mm_loadu_si128(p); }
