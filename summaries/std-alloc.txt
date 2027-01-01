@@ -162,6 +162,10 @@ function get [tuple.elem]
 function get_if [variant.get]
 
 # --- Utilities --------------------------------------------------------------
+# std::allocator's constructors (default, copy, converting) are noexcept
+# and hold nothing; allocate() is not listed.
+member allocator::allocator(0) [default.allocator]
+member allocator::allocator(1) [default.allocator]
 function move [forward]
 function forward [forward]
 function move_if_noexcept [forward]

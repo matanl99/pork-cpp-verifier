@@ -82,17 +82,50 @@ static void pork_heap_reserve(unsigned long *cap, unsigned long size, unsigned l
   }
   *cap = c;
 }
+/* SLV-259: a std::string's ghost capacity c, at least its size and the
+   small string's PORK_HEAP_SMALL_STRING (held in place, 0 in a new
+   object). Growing to a length l > c requests max(l, 2c) + 1 bytes, then
+   releases c + 1 if it was on the heap; a string built with l > small
+   requests l + 1. */
+static void pork_heap_string(unsigned long *cap, unsigned long size, unsigned long l)
+{
+  unsigned long c = *cap < size ? size : *cap;
+  unsigned long n;
+  if (c < PORK_HEAP_SMALL_STRING) c = PORK_HEAP_SMALL_STRING;
+  if (l > c) {
+    if (__builtin_mul_overflow(c, 2ul, &n) || l == ~0ul) {
+      pork_heap_overflow = 1;
+      return;
+    }
+    if (l > n) n = l;
+    pork_heap_request(n + 1ull);
+    if (c > PORK_HEAP_SMALL_STRING) pork_heap_release(c + 1ull);
+    c = n;
+  }
+  *cap = c;
+}
+static void pork_heap_string_built(unsigned long *cap, unsigned long l)
+{
+  if (l > PORK_HEAP_SMALL_STRING) {
+    pork_heap_request(l + 1ull);
+    *cap = l;
+  }
+}
 #define PORK_HEAP_NEW(n) pork_heap_request(n)
 #define PORK_HEAP_FREE(n) pork_heap_release(n)
 #define PORK_HEAP_ELEMENTS(count, size, cookie) pork_heap_elements((count), (size), (cookie))
 #define PORK_HEAP_GROW(cap, size, n, elem) pork_heap_grow(&(cap), (size), (n), (elem))
 #define PORK_HEAP_RESERVE(cap, size, n, elem) pork_heap_reserve(&(cap), (size), (n), (elem))
+#define PORK_HEAP_STRING(cap, size, l) pork_heap_string(&(cap), (size), (l))
+#define PORK_HEAP_STRING_BUILT(cap, l) pork_heap_string_built(&(cap), (l))
 #else
 #define PORK_HEAP_NEW(n) ((void)0)
 #define PORK_HEAP_FREE(n) ((void)0)
 #define PORK_HEAP_ELEMENTS(count, size, cookie) 0ull
 #define PORK_HEAP_GROW(cap, size, n, elem) ((void)0)
 #define PORK_HEAP_RESERVE(cap, size, n, elem) ((void)0)
+#define PORK_HEAP_STRING(cap, size, l) ((void)0)
+#define PORK_HEAP_STRING_BUILT(cap, l) ((void)0)
 #endif
 )";
 
@@ -152,8 +185,27 @@ static std::optional<QualType> countedVectorElement(const ClassTemplateSpecializ
   return t;
 }
 
+// A std::string (char, std::allocator<char>): libstdc++'s small string.
+static bool countedString(const ClassTemplateSpecializationDecl& spec) {
+  if (spec.getQualifiedNameAsString() != "std::basic_string" || spec.getTemplateArgs().size() != 3) return false;
+  const TemplateArgumentList& a = spec.getTemplateArgs();
+  if (a[0].getKind() != TemplateArgument::Type || a[2].getKind() != TemplateArgument::Type) return false;
+  const CXXRecordDecl* alloc = a[2].getAsType()->getAsCXXRecordDecl();
+  return a[0].getAsType().getCanonicalType()->isCharType() &&
+         !a[0].getAsType().getCanonicalType()->isWideCharType() && alloc != nullptr &&
+         alloc->getQualifiedNameAsString() == "std::allocator";
+}
+
+// The "<what>@<file>:<line>" of the STN-270 event at `at`.
+std::string Translator::heapSite(const std::string& what, SourceLocation at) const {
+  const SourceManager& sm = ctx_.getSourceManager();
+  PresumedLoc p = sm.getPresumedLoc(sm.getExpansionLoc(at));
+  if (!p.isValid()) return "";
+  return what + "@" + p.getFilename() + ":" + std::to_string(p.getLine());
+}
+
 std::string Translator::heapVectorField(const ClassTemplateSpecializationDecl& spec) {
-  if (!options_.heap || !countedVectorElement(spec)) return "";
+  if (!options_.heap || (!countedVectorElement(spec) && !countedString(spec))) return "";
   return "#ifdef PORK_HEAP_BOUND\n  unsigned long pork_heap_cap;\n#endif\n";
 }
 
@@ -188,12 +240,112 @@ Text Translator::heapVectorCall(const CallExpr& c, const std::string& member, co
   } else {
     return "";
   }
+  const std::string site = heapSite("std::vector::" + member, c.getBeginLoc());
+  if (site.empty()) return "";
   heapDecls();
-  const SourceManager& sm = ctx_.getSourceManager();
-  PresumedLoc at = sm.getPresumedLoc(sm.getExpansionLoc(c.getBeginLoc()));
-  if (!at.isValid()) return "";
-  out_.heapCounted.push_back("std::vector::" + member + "@" + at.getFilename() + ":" + std::to_string(at.getLine()));
+  out_.heapCounted.push_back(site);
   return o;
+}
+
+// The local variable of the function, by value, that `object` names or is
+// a field of: a string the function builds. Another root (a parameter, a
+// reference, a pointer, a global) holds a string whose capacity the
+// caller chose.
+static const VarDecl* builtHere(const Expr* object, const FunctionDecl& fd) {
+  const Expr* e = object->IgnoreParenImpCasts();
+  while (const auto* m = dyn_cast<MemberExpr>(e)) {
+    if (m->isArrow()) return nullptr;
+    e = m->getBase()->IgnoreParenImpCasts();
+  }
+  const auto* ref = dyn_cast<DeclRefExpr>(e);
+  const auto* var = ref != nullptr ? dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+  if (var == nullptr || isa<ParmVarDecl>(var) || !var->hasLocalStorage() || var->getType()->isReferenceType() ||
+      var->getDeclContext() != &fd)
+    return nullptr;
+  return var;
+}
+
+// The name of the root of `object`, for a message.
+static std::string rootName(const Expr* object) {
+  const Expr* e = object->IgnoreParenImpCasts();
+  while (true) {
+    if (const auto* m = dyn_cast<MemberExpr>(e)) e = m->getBase()->IgnoreParenImpCasts();
+    else if (const auto* u = dyn_cast<UnaryOperator>(e); u != nullptr && u->getOpcode() == UO_Deref)
+      e = u->getSubExpr()->IgnoreParenImpCasts();
+    else break;
+  }
+  if (const auto* ref = dyn_cast<DeclRefExpr>(e)) return ref->getDecl()->getNameAsString();
+  if (isa<CXXThisExpr>(e)) return "this";
+  return "";
+}
+
+// SLV-259: push_back(ch), append(x) and operator+=(x) of one character,
+// literal or string, and reserve(n), on a string the function builds.
+Text Translator::heapStringCall(const CallExpr& c, const std::string& member, const Expr* object, unsigned first,
+                                const ClassTemplateSpecializationDecl& spec) {
+  const bool grows = member == "push_back" || member == "append" || member == "operator+=" || member == "reserve";
+  if (!options_.heap || !grows || !countedString(spec) || object == nullptr) return "";
+  if (builtHere(object, fd_) == nullptr) {
+    if (out_.heapUncounted.empty()) {
+      const std::string root = rootName(object);
+      out_.heapUncounted = "the capacity of input string " + (root.empty() ? std::string("") : "'" + root + "' ") +
+                           "is not known";
+    }
+    return "";
+  }
+  if (!isPath(object) || object->HasSideEffects(ctx_) || c.getNumArgs() != first + 1) return "";
+  // append and += give the string (a reference), which the model may give
+  // as a value: counted only when the result is not used, so that the
+  // counting, before it, changes no translation the proof needs.
+  if (c.getType()->isReferenceType() || c.isGLValue()) {
+    auto parents = ctx_.getParents(c);
+    const Stmt* parent = parents.size() == 1 ? parents[0].get<Stmt>() : nullptr;
+    if (const auto* cleanups = dyn_cast_or_null<ExprWithCleanups>(parent)) {
+      auto up = ctx_.getParents(*cleanups);
+      parent = up.size() == 1 ? up[0].get<Stmt>() : nullptr;
+    }
+    if (parent == nullptr || !isa<CompoundStmt>(parent)) return "";
+  }
+  const Expr* x = c.getArg(first);
+  if (x->HasSideEffects(ctx_)) return "";
+  TRY(o, objectExpr(object));
+  std::string length;
+  if (member == "reserve") {
+    if (!x->getType()->isIntegerType()) return "";
+    TRY(n, expr(x));
+    length = "(unsigned long)(" + n + ")";
+  } else if (x->IgnoreParenImpCasts()->getType()->isCharType()) {
+    length = o + ".size + 1ul";
+  } else if (const auto* lit = dyn_cast<StringLiteral>(x->IgnoreParenImpCasts()); lit != nullptr && member != "push_back") {
+    llvm::StringRef bytes = lit->getBytes().take_until([](char ch) { return ch == '\0'; });
+    length = o + ".size + " + std::to_string(bytes.size()) + "ul";
+  } else if (stringSpec(x->getType().getNonReferenceType()) != nullptr && member != "push_back") {
+    TRY(s, expr(x));
+    length = o + ".size + (" + s + ").size";
+  } else {
+    return "";
+  }
+  const std::string site = heapSite("std::basic_string::" + member, c.getBeginLoc());
+  if (site.empty()) return "";
+  heapDecls();
+  out_.heapCounted.push_back(site);
+  return "PORK_HEAP_STRING(" + o + ".pork_heap_cap, " + o + ".size, " + length + ")";
+}
+
+// SLV-259: std::string s = "..." requests the literal's length + 1 when it
+// is longer than the small string.
+Text Translator::heapStringBuilt(const CXXConstructExpr& c, const ClassTemplateSpecializationDecl& spec,
+                                 const StringLiteral& lit, const std::string& value) {
+  if (!options_.heap || !countedString(spec)) return value;
+  const std::string site = heapSite("std::basic_string::basic_string", c.getBeginLoc());
+  if (site.empty()) return value;
+  const std::size_t n = lit.getBytes().take_until([](char ch) { return ch == '\0'; }).size();
+  heapDecls();
+  out_.heapCounted.push_back(site);
+  TRY(name, cType(ctx_.getCanonicalTagType(&spec)));
+  const std::string t = "pork_hs" + std::to_string(++loops_);
+  return "({ " + name + " " + t + " = " + value + "; PORK_HEAP_STRING_BUILT(" + t + ".pork_heap_cap, " +
+         std::to_string(n) + "ul); " + t + "; })";
 }
 
 // SLV-260: the property of a heap query, after the call in the harness.

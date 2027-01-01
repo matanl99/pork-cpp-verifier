@@ -488,6 +488,13 @@ class Translator {
   std::string heapVectorField(const ClassTemplateSpecializationDecl& spec);
   Text heapVectorCall(const CallExpr& c, const std::string& member, const Expr* object, unsigned first,
                       const ClassTemplateSpecializationDecl& spec);
+  // The same for a std::string the function builds; for one it did not,
+  // CFunction::heapUncounted names it.
+  Text heapStringCall(const CallExpr& c, const std::string& member, const Expr* object, unsigned first,
+                      const ClassTemplateSpecializationDecl& spec);
+  Text heapStringBuilt(const CXXConstructExpr& c, const ClassTemplateSpecializationDecl& spec,
+                       const StringLiteral& lit, const std::string& value);
+  std::string heapSite(const std::string& what, SourceLocation at) const;
   bool unusedPointer(const FieldDecl* f);
   bool observedPointer(const FieldDecl* f);
   bool observedPointee(QualType pointer, bool writable = false);

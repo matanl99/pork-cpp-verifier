@@ -180,9 +180,12 @@ from separate proofs that count them (`heap <= 24 bytes (requested)`,
 with `assuming libstdc++ allocation sizes`); releases are counted only
 at the `delete` of a local owner so far, so a bound can be larger than
 needed, never smaller. A `std::vector` of scalars is counted for
-`push_back`, `emplace_back` and `reserve`, by libstdc++'s growth rule.
-Anything else (the other vector operations and std::string, which are
-planned, a throw, a trusted call) gives `heap unknown (...)` with the
+`push_back`, `emplace_back` and `reserve`, by libstdc++'s growth rule. So
+is a `std::string` the function builds, for construction from a literal,
+`push_back`, `reserve`, `append` and `+=`, from libstdc++'s 15-character
+small string; growing an input string gives `heap unknown (the capacity of
+input string 's' is not known)`. Anything else (the other vector and
+string operations, which are planned, a throw, a trusted call) gives `heap unknown (...)` with the
 reason. The line is information, not a condition of the level, and the
 extra proofs never change a verdict.
 

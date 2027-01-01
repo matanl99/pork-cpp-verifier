@@ -11,11 +11,17 @@
 # The sizes follow libstdc++ and the Itanium C++ ABI, which the verdict
 # names (`assuming libstdc++ allocation sizes`). A library operation
 # without a member line makes the bound unknown. Members of std::vector
-# count only for elements of a scalar type other than bool.
+# count only for elements of a scalar type other than bool, and those of
+# std::basic_string only for a std::string the function builds.
 
 member std::vector::push_back grow [vector.modifiers]
 member std::vector::emplace_back grow [vector.modifiers]
 member std::vector::reserve exact [vector.capacity]
+member std::basic_string::basic_string exact [string.cons]
+member std::basic_string::push_back grow [string.modifiers]
+member std::basic_string::append grow [string.append]
+member std::basic_string::operator+= grow [string.op.append]
+member std::basic_string::reserve grow [string.capacity]
 
 constant cookie 8 [expr.new]
 constant small_string 15 [basic.string]

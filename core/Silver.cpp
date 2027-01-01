@@ -2622,9 +2622,11 @@ std::string heapGate(const FactsMap& facts, const std::map<std::string, Verdict>
                      std::set<std::string>& assumed) {
   std::set<std::string> walked;
   // Each counted call takes one event.
+  // A constructor's event names its parameters; its line does not.
   auto counted = [&summary](std::multiset<std::string>& left, const AllocEvent& e) {
-    if (!summary.members.contains(e.what)) return false;
-    auto it = left.find(e.what + "@" + e.file + ":" + std::to_string(e.line));
+    const std::string what = e.what.substr(0, e.what.find('('));
+    if (!summary.members.contains(what)) return false;
+    auto it = left.find(what + "@" + e.file + ":" + std::to_string(e.line));
     if (it == left.end()) return false;
     left.erase(it);
     return true;
@@ -2654,7 +2656,7 @@ std::string heapGate(const FactsMap& facts, const std::map<std::string, Verdict>
         case AllocEvent::Kind::own:
           if (e.what.starts_with("new ") || e.what == "std::make_unique" || counted(left, e)) break;
           // The translation names why a std::vector is not counted.
-          if (e.what.starts_with("std::vector") && g.c && *g.c && !(**g.c).heapUncounted.empty())
+          if ((e.what.starts_with("std::vector") || e.what.starts_with("std::basic_string")) && g.c && *g.c && !(**g.c).heapUncounted.empty())
             why = (**g.c).heapUncounted;
           else
             why = site(e, g) + (e.what.starts_with("std::vector") || e.what.contains("basic_string")
@@ -2772,6 +2774,8 @@ void heapBounds(const FactsMap& facts, std::map<std::string, Verdict>& verdicts,
     std::string program;
     if (auto cookie = summary.constants.find("cookie"); cookie != summary.constants.end())
       program += "#define PORK_HEAP_COOKIE " + std::to_string(cookie->second) + "ull\n";
+    if (auto small = summary.constants.find("small_string"); small != summary.constants.end())
+      program += "#define PORK_HEAP_SMALL_STRING " + std::to_string(small->second) + "ul\n";
     program += "#define PORK_UNROLL 1\n";
     std::set<std::string> declared;
     for (const CFunction* c : parts)

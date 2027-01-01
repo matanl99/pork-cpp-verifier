@@ -943,8 +943,13 @@ std::optional<Text> Translator::stdMemberCall(const CallExpr& c, const CXXMethod
   if (const auto* conv = dyn_cast<CXXConversionDecl>(md);
       conv != nullptr && stringSpec(md->getParent()) != nullptr && viewSpec(conv->getConversionType()) != nullptr)
     return viewFromString(conv->getConversionType(), object);
-  if (const auto* spec = stringSpec(md->getParent()))
-    return stringCall(c, *md, object, first, *spec);
+  if (const auto* spec = stringSpec(md->getParent())) {
+    // SLV-259: the counting reads the size before the call changes it.
+    TRY(r, stringCall(c, *md, object, first, *spec));
+    TRY(counted, heapStringCall(c, memberName(*md), object, first, *spec));
+    if (counted.empty()) return r;
+    return "(" + counted + ", " + r + ")";
+  }
   if (const auto* spec = vectorSpec(md->getParent())) {
     TRY(r, vectorCall(c, *md, object, first, *spec));
     // SLV-179: an insertion reallocates a followed vector exactly when
@@ -2037,7 +2042,10 @@ Text Translator::construct(const CXXConstructExpr& c) {
     // std::string s = "abc" (och en temporär till const std::string&).
     if (stringSpec(spec) != nullptr && c.getNumArgs() >= 1 && ctor->getNumParams() >= 1)
       if (const StringLiteral* lit = stringLiteralArg(c.getArg(0), ctor->getParamDecl(0)->getType()))
-        if (c.getNumArgs() == 1 || isa<CXXDefaultArgExpr>(c.getArg(1))) return stringLiteral(*spec, *lit);
+        if (c.getNumArgs() == 1 || isa<CXXDefaultArgExpr>(c.getArg(1))) {
+          TRY(value, stringLiteral(*spec, *lit));
+          return heapStringBuilt(c, *spec, *lit, value);
+        }
     // SLV-45: std::string(lit, n), the allocator as a default argument.
     if (stringSpec(spec) != nullptr && c.getNumArgs() >= 2 && ctor->getNumParams() >= 2 &&
         c.getArg(1)->getType()->isIntegerType() && !isa<CXXDefaultArgExpr>(c.getArg(1)) &&
