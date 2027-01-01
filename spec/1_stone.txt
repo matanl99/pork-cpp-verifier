@@ -8436,12 +8436,11 @@ links the library does not inherit the library's trust; a receipt written before
 rule records nothing, so its functions allocate (STN-270 item 7).
 
 STN-273  Vector loads and stores at a position in a buffer  [allows] [rejects]
-In place for loads from a std::span, std::array or array that is a local
-or a parameter (also a reference to one). Planned (a later step): stores,
-which are rejected until then (`stores at a position are a later step of
-STN-273`), std::vector, and a field as the buffer. A buffer is a std::span,
+A buffer is a std::span,
 std::array, std::vector or array named directly (a local, a parameter, or
-a field of one), whose elements are not volatile and are an integer type
+a field of one through `.`, at any depth: not a reference field, not a
+member of a union, where another member may be the one with a value),
+whose elements are not volatile and are an integer type
 other than bool, std::byte, float or double: types without padding, every
 bit pattern of which is a value (STN-39). Not elements of a buffer here:
 bool, an enumeration other than std::byte, a pointer, a vector, a class,
@@ -8454,6 +8453,9 @@ pointer type the intrinsic takes (`(const __m128i*)p`,
 and 512-bit forms, `void*`) belongs to it and is allowed only as that
 argument; a cast that drops const from the elements, or adds volatile, is
 rejected.
+A store is a statement of its own, as memcpy into a buffer is (STN-255):
+inside an expression it is rejected (`a vector store is a statement of its
+own`).
 The loads and stores that do not require an aligned address are listed as
 data with the bytes n each one reads or writes, its form and which argument
 is the pointer (summaries/intrinsic-memory.txt, with the aligned forms and

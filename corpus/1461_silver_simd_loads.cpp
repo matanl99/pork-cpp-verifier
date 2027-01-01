@@ -139,7 +139,7 @@ int aligned_load(std::span<const std::uint8_t> s) {
 }
 
 // rules: STN-273
-// expect: not-stone: the pointer argument of '_mm_loadu_ps' is not a position in a buffer named directly: b.data() + k, b.data() or &b[k] for a std::span or std::array b, also b + k or b for an array (a pointer parameter is no buffer: take a std::span) (STN-273)
+// expect: not-stone: the pointer argument of '_mm_loadu_ps' is not a position in a buffer named directly: b.data() + k, b.data() or &b[k] for a std::span, std::array or std::vector b, also b + k or b for an array, where b is a local, a parameter or a field of one (a pointer parameter is no buffer: take a std::span) (STN-273)
 float from_pointer(const float* p) { return _mm_cvtss_f32(_mm_loadu_ps(p)); }
 
 // rules: STN-273
@@ -161,12 +161,4 @@ int long_doubles(std::span<const long double> s) {
 int dropped_const(std::span<const std::uint8_t> s) {
   PORK_PRE(s.size() >= 16);
   return _mm_cvtsi128_si32(_mm_loadu_si128((__m128i*)s.data()));
-}
-
-// rules: STN-273
-// expect: not-stone: calls the intrinsic '_mm_storeu_si128', a store into a buffer (stores at a position are a later step of STN-273)
-int store_bytes(__m128i v) {
-  std::array<std::uint8_t, 16> a{};
-  _mm_storeu_si128((__m128i*)a.data(), v);
-  return a[0];
 }

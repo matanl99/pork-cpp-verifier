@@ -24,8 +24,9 @@ bool vectorElement(QualType t) {
 namespace {
 
 constexpr const char* forms =
-    "is not a position in a buffer named directly: b.data() + k, b.data() or &b[k] for a std::span or std::array b, also "
-    "b + k or b for an array (a pointer parameter is no buffer: take a std::span)";
+    "is not a position in a buffer named directly: b.data() + k, b.data() or &b[k] for a std::span, std::array or "
+    "std::vector b, also b + k or b for an array, where b is a local, a parameter or a field of one (a pointer "
+    "parameter is no buffer: take a std::span)";
 
 // The buffer b a position names: base is `b.data()` or an array b, or,
 // under a subscript `&b[k]`, b itself.
@@ -37,17 +38,36 @@ std::expected<VectorPlace, std::string> buffer(const Expr* base, const ASTContex
       object = mc->object->IgnoreParenImpCasts();
       data = true;
     }
-  const auto* dr = dyn_cast<DeclRefExpr>(object);
+  // A field of b through `.`, at any depth: not a reference, not a member
+  // of a union (reading another member than the last one written is no
+  // value).
+  const Expr* root = object;
+  while (const auto* m = dyn_cast<MemberExpr>(root)) {
+    const auto* f = dyn_cast<FieldDecl>(m->getMemberDecl());
+    if (m->isArrow() || f == nullptr || f->getType()->isReferenceType() || f->getParent()->isUnion())
+      return std::unexpected(std::string(forms));
+    root = m->getBase()->IgnoreParenImpCasts();
+  }
+  const auto* dr = dyn_cast<DeclRefExpr>(root);
   const auto* v = dr != nullptr ? dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
   if (v == nullptr || !(v->hasLocalStorage() || isa<ParmVarDecl>(v))) return std::unexpected(std::string(forms));
-  QualType t = v->getType().getNonReferenceType();
+  // The type of the expression: const from a const reference or a const
+  // object above the field.
+  QualType t = object->getType().getNonReferenceType();
   VectorPlace p;
-  p.ref = dr;
+  p.buffer = object;
   if (const auto* spec = silverSpanSpec(t); spec != nullptr && (data || subscript)) {
     QualType arg = spec->getTemplateArgs()[0].getAsType();
+    p.sized = true;
     p.span = true;
     p.element = arg;
     p.constElements = arg.isConstQualified();
+    return p;
+  }
+  if (const auto* spec = ctranslate::vectorSpec(t); spec != nullptr && (data || subscript)) {
+    p.sized = true;
+    p.element = spec->getTemplateArgs()[0].getAsType();
+    p.constElements = t.isConstQualified();
     return p;
   }
   if (const auto* spec = ctranslate::stdArraySpec(t); spec != nullptr && (data || subscript) && spec->getTemplateArgs().size() == 2 &&
@@ -101,7 +121,8 @@ std::expected<VectorPlace, std::string> vectorPlace(const Expr* argument, const 
   }
   auto b = buffer(base, ctx, isa<UnaryOperator>(e));
   if (!b) return b;
-  p.ref = b->ref;
+  p.buffer = b->buffer;
+  p.sized = b->sized;
   p.span = b->span;
   p.length = b->length;
   p.constElements = b->constElements;

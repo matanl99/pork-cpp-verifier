@@ -38,7 +38,7 @@ int low_lane(__m256i a) { return _mm256_extract_epi32(a, 0); }
 // Not value operations. A load takes a position in a buffer (STN-273), not
 // a pointer parameter.
 // rules: STN-269, STN-273
-// expect: not-stone: the pointer argument of '_mm_loadu_si128' is not a position in a buffer named directly: b.data() + k, b.data() or &b[k] for a std::span or std::array b, also b + k or b for an array (a pointer parameter is no buffer: take a std::span) (STN-273)
+// expect: not-stone: the pointer argument of '_mm_loadu_si128' is not a position in a buffer named directly: b.data() + k, b.data() or &b[k] for a std::span, std::array or std::vector b, also b + k or b for an array, where b is a local, a parameter or a field of one (a pointer parameter is no buffer: take a std::span) (STN-273)
 __m128i load(const __m128i* p) { return _mm_loadu_si128(p); }
 
 // A macro that is another name for a load is a load.

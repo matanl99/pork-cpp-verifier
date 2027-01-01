@@ -1093,7 +1093,7 @@ Checker::ExprPart Checker::exprCall(const Expr* e, bool effectHere) {
     // operation; its body is the header's, not judged here.
     if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && c->getStmtClass() == Stmt::CallExprClass)
       if (std::optional<Reason> r = intrinsicCall(*c, types_.context())) {
-        if (auto mem = memoryIntrinsic(c->getDirectCallee()->getName())) return Decided{vectorAccess(*c, *mem)};
+        if (auto mem = memoryIntrinsic(c->getDirectCallee()->getName())) return Decided{vectorAccess(*c, *mem, false)};
         if (*r) return Decided{*r};
         return Decided{args(c->arguments())};
       }
@@ -1108,19 +1108,25 @@ Checker::ExprPart Checker::exprCall(const Expr* e, bool effectHere) {
 // The buffer is read as b[k] is, and k too; the position's form and its
 // cast to the intrinsic's pointer type are the rule's, not expressions of
 // their own. The other arguments are values.
-Reason Checker::vectorAccess(const CallExpr& c, const MemoryIntrinsic& m) {
+// STN-273: a load reads the buffer and k as `b[k]` does; a store, a
+// statement of its own as memcpy into a buffer is (STN-255), writes its
+// elements, which the loan model sees as `b[k] = v` (LoanChecker).
+Reason Checker::vectorAccess(const CallExpr& c, const MemoryIntrinsic& m, bool statement) {
   std::string name = "'" + c.getDirectCallee()->getName().str() + "'";
-  if (m.store)
-    return "calls the intrinsic " + name + ", a store into a buffer (stores at a position are a later step of STN-273)";
+  if (m.store && !statement)
+    return "calls the intrinsic " + name + ", a store, inside an expression (a vector store is a statement of its own) "
+           "(STN-273)";
   if (m.pointer >= c.getNumArgs()) return "calls the intrinsic " + name + " with too few arguments (STN-273)";
   auto place = vectorPlace(c.getArg(m.pointer), types_.context());
   if (!place) return "the pointer argument of " + name + " " + place.error() + " (STN-273)";
+  if (m.store && place->constElements)
+    return "the intrinsic " + name + " stores into a buffer whose elements are const (STN-273)";
   std::uint64_t size = static_cast<std::uint64_t>(types_.context().getTypeSizeInChars(place->element).getQuantity());
   if (size == 0 || m.bytes % size != 0)
-    return "the intrinsic " + name + " reads " + std::to_string(m.bytes) + " bytes, not a whole number of elements of " +
-           place->element.getAsString() + " (STN-273)";
-  markRead(place->ref);
-  if (auto r = expr(place->ref)) return r;
+    return "the intrinsic " + name + (m.store ? " writes " : " reads ") + std::to_string(m.bytes) +
+           " bytes, not a whole number of elements of " + place->element.getAsString() + " (STN-273)";
+  markRead(place->buffer);
+  if (auto r = expr(place->buffer)) return r;
   if (place->offset != nullptr) {
     markRead(place->offset);
     if (auto r = expr(place->offset)) return r;

@@ -1187,11 +1187,28 @@ void LoanChecker::stmt(const Stmt* st, State& s) {
   // `&x` and its conversion to void* are not read.
   if (memsetParts_.contains(st)) return;
   // STN-273: a vector load at a position in a buffer gives a vector, which
-  // holds no loan; the position's own nodes read the buffer as they are.
+  // holds no loan; the position's own nodes read the buffer as they are. A
+  // store changes the elements, as `b[k] = v` does: a task that reads them
+  // races, and the summary records the write (as STN-255).
   if (const auto* c = dyn_cast<CallExpr>(st); c != nullptr && intrinsicCall(*c, fd_.getASTContext()))
-    if (auto mem = memoryIntrinsic(c->getDirectCallee()->getName());
-        mem && !mem->store && mem->pointer < c->getNumArgs() && vectorPlace(c->getArg(mem->pointer), fd_.getASTContext()))
-      return;
+    if (auto mem = memoryIntrinsic(c->getDirectCallee()->getName()); mem && mem->pointer < c->getNumArgs())
+      if (auto place = vectorPlace(c->getArg(mem->pointer), fd_.getASTContext())) {
+        if (!mem->store) return;
+        // The elements the position points into: `b.data()` of `b.data() +
+        // k`, the array of `b + k` and `&b[k]`, or the element `&b[k]`.
+        const Expr* to = place->position->IgnoreParens();
+        if (const auto* b = dyn_cast<BinaryOperator>(to); b != nullptr && b->isAdditiveOp())
+          to = b->getLHS()->IgnoreParens();
+        else if (const auto* u = dyn_cast<UnaryOperator>(to); u != nullptr && u->getOpcode() == UO_AddrOf)
+          if (const auto* a = dyn_cast<ArraySubscriptExpr>(u->getSubExpr()->IgnoreParens())) to = a->getBase();
+        std::vector<PlaceRef> targets = values(to, s);
+        if (targets.empty()) return fail(st, "a vector store into a buffer whose elements are not known (STN-273)");
+        for (PlaceRef& r : targets) {
+          change(opened(r.place, false), st, s);
+          if (error_) return;
+        }
+        return;
+      }
   if (const auto* c = dyn_cast<CallExpr>(st))
     if (auto m = wholeWrite(*c)) {
       for (const PlaceRef& r : places(m->second, s)) changeParts(r.place, m->second->getType(), st, s);

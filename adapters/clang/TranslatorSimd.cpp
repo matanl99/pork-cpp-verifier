@@ -291,40 +291,50 @@ std::optional<Text> Translator::simdExpr(const Expr* e) {
 // before the position is formed; then a copy of the n bytes as the
 // instruction reads them (little-endian: lane 0 at the lowest address).
 // No assumption: the header's body is not used.
+// SLV-262: the start of a vector access of `count` elements at a position
+// in a buffer: `({ unsigned long long k = ...; check; ` with k checked in
+// its own width (>= 0, and <= 2^64 - 1 when wider) and then k + count <=
+// size, before the position is formed. *at is the position as char*.
+Text Translator::vectorRange(const VectorPlace& place, std::uint64_t count, const std::string& what, std::string& at) {
+  TRY(b, expr(place.buffer));
+  std::string base = place.sized ? "(" + b + ").data" : "(" + b + ").v";
+  std::string size = place.sized ? "(unsigned long long)(" + b + ").size" : std::to_string(place.length) + "ull";
+  std::string k = "pork_vk" + std::to_string(++loops_);
+  std::string message = quoted("vector " + what + " out of range");
+  std::string start = "0ull";
+  if (place.offset != nullptr) {
+    TRY(o, expr(place.offset));
+    bool sign = place.offset->getType()->isSignedIntegerType();
+    if (ctx_.getIntWidth(place.offset->getType()) > 64) {
+      // Checked in its own width: k past 2^64 - 1 is outside every buffer.
+      std::string t = sign ? "__int128" : "unsigned __int128";
+      start = "({ " + t + " pork_k = (" + t + ")(" + o + "); __CPROVER_assert(" + (sign ? "pork_k >= 0 && " : "") +
+              "pork_k <= (" + t + ")0xFFFFFFFFFFFFFFFFull, " + message + "); (unsigned long long)pork_k; })";
+    } else {
+      start = sign ? "({ long long pork_k = (long long)(" + o + "); __CPROVER_assert(pork_k >= 0, " + message +
+                         "); (unsigned long long)pork_k; })"
+                   : "(unsigned long long)(" + o + ")";
+    }
+  }
+  byteDecls();
+  std::string n = std::to_string(count) + "ull";
+  at = "(char*)(" + base + " + " + k + ")";
+  return "({ unsigned long long " + k + " = " + start + "; __CPROVER_assert(" + k + " <= " + size + " && " + size +
+         " - " + k + " >= " + n + ", " + message + "); ";
+}
+
 Text Translator::vectorLoad(const CallExpr& c, const MemoryIntrinsic& m) {
   std::string name = c.getDirectCallee()->getNameAsString();
   auto place = vectorPlace(c.getArg(m.pointer), ctx_);
   if (!place) return fail("the pointer argument of '" + name + "' " + place.error());
   TRY(rt, cType(c.getType()));
-  TRY(b, expr(place->ref));
   std::uint64_t e = static_cast<std::uint64_t>(ctx_.getTypeSizeInChars(place->element).getQuantity());
   std::uint64_t vector = static_cast<std::uint64_t>(ctx_.getTypeSizeInChars(c.getType()).getQuantity());
   if (e == 0 || m.bytes % e != 0 || m.bytes > vector) return fail("the load '" + name + "' from this buffer");
-  std::string base = place->span ? "(" + b + ").data" : "(" + b + ").v";
-  std::string size = place->span ? "(unsigned long long)(" + b + ").size" : std::to_string(place->length) + "ull";
-  std::string n = std::to_string(++loops_);
-  std::string k = "pork_vk" + n, v = "pork_vv" + n;
-  std::string message = quoted("vector load out of range");
-  std::string at = "0ull";
-  if (place->offset != nullptr) {
-    TRY(o, expr(place->offset));
-    bool sign = place->offset->getType()->isSignedIntegerType();
-    if (ctx_.getIntWidth(place->offset->getType()) > 64) {
-      // Checked in its own width: k past 2^64 - 1 is outside every buffer.
-      std::string t = sign ? "__int128" : "unsigned __int128";
-      at = "({ " + t + " pork_k = (" + t + ")(" + o + "); __CPROVER_assert(" + (sign ? "pork_k >= 0 && " : "") +
-           "pork_k <= (" + t + ")0xFFFFFFFFFFFFFFFFull, " + message + "); (unsigned long long)pork_k; })";
-    } else {
-      at = sign ? "({ long long pork_k = (long long)(" + o + "); __CPROVER_assert(pork_k >= 0, " + message +
-                      "); (unsigned long long)pork_k; })"
-                : "(unsigned long long)(" + o + ")";
-    }
-  }
-  byteDecls();
-  std::string count = std::to_string(m.bytes / e) + "ull";
-  std::string out = "({ unsigned long long " + k + " = " + at + "; __CPROVER_assert(" + k + " <= " + size + " && " +
-                    size + " - " + k + " >= " + count + ", " + message + "); ";
-  std::string from = "(const char*)(" + base + " + " + k + ")";
+  std::string from;
+  TRY(out, vectorRange(*place, m.bytes / e, "load", from));
+  from = "(const char*)" + from;
+  std::string v = "pork_vv" + std::to_string(++loops_);
   std::string bytes = std::to_string(m.bytes);
   switch (m.form) {
     case MemoryIntrinsic::Form::whole:
@@ -350,6 +360,40 @@ Text Translator::vectorLoad(const CallExpr& c, const MemoryIntrinsic& m) {
       return fail("the load '" + name + "'");
   }
   return out + v + "; })";
+}
+
+// SLV-262: a store writes the vector's n bytes (its low or high n for the
+// stores of a part) to the position, as memcpy into the buffer does.
+Text Translator::vectorStore(const CallExpr& c, const MemoryIntrinsic& m) {
+  std::string name = c.getDirectCallee()->getNameAsString();
+  auto place = vectorPlace(c.getArg(m.pointer), ctx_);
+  if (!place) return fail("the pointer argument of '" + name + "' " + place.error());
+  if (c.getNumArgs() != 2 || place->constElements) return fail("the store '" + name + "'");
+  const Expr* value = c.getArg(m.pointer == 0 ? 1 : 0);
+  TRY(vt, cType(value->getType()));
+  std::uint64_t e = static_cast<std::uint64_t>(ctx_.getTypeSizeInChars(place->element).getQuantity());
+  std::uint64_t vector = static_cast<std::uint64_t>(ctx_.getTypeSizeInChars(value->getType()).getQuantity());
+  if (e == 0 || m.bytes % e != 0 || m.bytes > vector) return fail("the store '" + name + "' into this buffer");
+  std::string offset;
+  switch (m.form) {
+    case MemoryIntrinsic::Form::whole:
+    case MemoryIntrinsic::Form::low:
+      offset = "0";
+      break;
+    case MemoryIntrinsic::Form::high:
+      offset = std::to_string(vector - m.bytes);
+      break;
+    case MemoryIntrinsic::Form::broadcast:
+    case MemoryIntrinsic::Form::mergeLow:
+    case MemoryIntrinsic::Form::mergeHigh:
+      return fail("the store '" + name + "'");
+  }
+  std::string to;
+  TRY(out, vectorRange(*place, m.bytes / e, "store", to));
+  TRY(x, expr(value));
+  std::string v = "pork_vv" + std::to_string(++loops_);
+  return out + vt + " " + v + " = " + x + "; memcpy(" + to + ", (const char*)&" + v + " + " + offset + ", " +
+         std::to_string(m.bytes) + "); (void)0; })";
 }
 
 Text Translator::intrinsicInline(const CallExpr& c) {

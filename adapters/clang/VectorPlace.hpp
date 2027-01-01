@@ -12,16 +12,18 @@
 namespace pork {
 
 // A position in a buffer b named directly (a local or a parameter, also a
-// reference to one): `b.data() + k`, `b.data()` or `&b[k]` for a std::span
-// or std::array, and also `b + k` and `b` for an array; under one cast to
-// the intrinsic's pointer type.
+// reference to one, or a field of one through `.`): `b.data() + k`,
+// `b.data()` or `&b[k]` for a std::span, std::array or std::vector, and
+// also `b + k` and `b` for an array; under one cast to the intrinsic's
+// pointer type.
 struct VectorPlace {
-  const clang::DeclRefExpr* ref = nullptr;  // b
-  const clang::Expr* offset = nullptr;      // k; nullptr for the first element
-  const clang::Expr* position = nullptr;    // the position, below the casts
-  clang::QualType element;                  // the element type, unqualified
-  bool span = false;                        // a std::span; else an array or std::array
-  std::uint64_t length = 0;                 // an array's length
+  const clang::Expr* buffer = nullptr;    // b
+  const clang::Expr* offset = nullptr;    // k; nullptr for the first element
+  const clang::Expr* position = nullptr;  // the position, below the casts
+  clang::QualType element;                // the element type, unqualified
+  bool sized = false;                     // a std::span or std::vector (data and size); else an array or std::array
+  bool span = false;                      // a std::span
+  std::uint64_t length = 0;               // an array's length
   bool constElements = false;
 };
 

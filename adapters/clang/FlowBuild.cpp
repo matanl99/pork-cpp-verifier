@@ -2487,24 +2487,40 @@ class Builder {
 
   // STN-273: a vector load reads the bytes of b from position k as `b[k]`
   // does: its value depends on the elements of b, on k and on the other
-  // arguments (a merging load's vector), not on the pointer alone.
-  std::optional<FlowValues> vectorLoad(const CallExpr& c) {
+  // arguments (a merging load's vector), not on the pointer alone. A store
+  // writes them.
+  std::optional<FlowValues> vectorAccess(const CallExpr& c) {
     const ASTContext& ctx = fd_.getASTContext();
     if (!intrinsicCall(c, ctx)) return std::nullopt;
     auto mem = memoryIntrinsic(c.getDirectCallee()->getName());
-    if (!mem || mem->store || mem->pointer >= c.getNumArgs()) return std::nullopt;
+    if (!mem || mem->pointer >= c.getNumArgs()) return std::nullopt;
     auto at = vectorPlace(c.getArg(mem->pointer), ctx);
     if (!at) return std::nullopt;
-    auto base = place(at->ref);
+    // A store into a span, as memcpy into one (STN-255): the flow does not
+    // follow it.
+    if (mem->store && at->span) {
+      fail("vector store into a span");
+      return FlowValues{};
+    }
+    auto base = place(at->buffer);
     if (!base) {
-      fail("vector load from a buffer that is not a known place");
+      fail(std::string("vector ") + (mem->store ? "store into" : "load from") + " a buffer that is not a known place");
       return FlowValues{};
     }
     FlowValues v = at->offset != nullptr ? eval(at->offset) : FlowValues{};
-    v.push_back(FlowValue::read(*base + "[*]"));
+    if (!mem->store) v.push_back(FlowValue::read(*base + "[*]"));
     for (unsigned i = 0; i < c.getNumArgs(); ++i)
       if (i != mem->pointer) append(v, eval(c.getArg(i)));
-    return v;
+    if (!mem->store) return v;
+    // A store into an array, std::array or std::vector: the elements as a
+    // whole then also depend on the vector and on k, as after `b[k] = v`
+    // (a weak write: the other elements keep theirs).
+    if (innerWrites_.insert(&c).second) {
+      append(v, indexOf(at->buffer));
+      block_->stmts.push_back({FlowStmt::Kind::weak, *base + "[*]", std::move(v), {},
+                               noteAt("the vector store into '" + display(*base) + "'", &c), false});
+    }
+    return FlowValues{};
   }
 
   FlowValues call(const CallExpr* c) {
@@ -2542,7 +2558,7 @@ class Builder {
       return eval(op->getArg(0));
     }
     if (std::optional<FlowValues> r = resettingCall(c, *callee)) return *r;
-    if (std::optional<FlowValues> r = vectorLoad(*c)) return *r;
+    if (std::optional<FlowValues> r = vectorAccess(*c)) return *r;
     if (library::inStdNamespace(*callee) && callee->getIdentifier() != nullptr && callee->getName() == "async")
       if (std::optional<FlowValues> r = taskCall(*c, llvm::ArrayRef<const Expr*>(c->getArgs(), c->getNumArgs()), true, "std::async"))
         return *r;

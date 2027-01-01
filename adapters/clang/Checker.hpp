@@ -644,7 +644,7 @@ class Checker {
     return expr(sub);
   }
   ExprPart exprEarlyForm(const Expr* e);
-  Reason vectorAccess(const CallExpr& c, const MemoryIntrinsic& m);  // STN-273
+  Reason vectorAccess(const CallExpr& c, const MemoryIntrinsic& m, bool statement);  // STN-273
   ExprPart exprStream(const Expr* e, bool effectHere);
   ExprPart exprMemberCallForm(const Expr* e);
   ExprPart exprLambda(const Expr* e);

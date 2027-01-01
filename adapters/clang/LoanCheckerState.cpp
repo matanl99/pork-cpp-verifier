@@ -74,11 +74,12 @@ Reason LoanChecker::run(const CFG& cfg, AnalysisDeclContext& ac) {
         part(c->getArg(0));
         part(c->getArg(1));  // &x: a whole object without pointers (bufferWriteStmt), or a buffer
       }
-    // STN-273: a vector load at a position in a buffer. The casts above the
-    // position are no loans of their own; the position (`s.data() + k`,
-    // `&a[k]`) is read as it is, and the vector the load gives holds none.
+    // STN-273: a vector load or store at a position in a buffer. The casts
+    // above the position are no loans of their own; the position
+    // (`s.data() + k`, `&a[k]`) is read as it is, and the vector a load
+    // gives holds none.
     if (const auto* c = dyn_cast<CallExpr>(st); c != nullptr && intrinsicCall(*c, fd_.getASTContext()))
-      if (auto mem = memoryIntrinsic(c->getDirectCallee()->getName()); mem && !mem->store && mem->pointer < c->getNumArgs())
+      if (auto mem = memoryIntrinsic(c->getDirectCallee()->getName()); mem && mem->pointer < c->getNumArgs())
         if (auto place = vectorPlace(c->getArg(mem->pointer), fd_.getASTContext())) {
           std::function<void(const Stmt*)> part = [&](const Stmt* x) {
             if (x == nullptr || x == place->position) return;

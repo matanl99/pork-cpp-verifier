@@ -41,6 +41,11 @@ Reason Checker::exprStmt(const Expr* e) {
   if (auto in = inputExpr(e)) return inputStatement(*in);  // STN-171
   if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && memsetFunction(*c) != nullptr) return memsetStmt(*c);
   if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && memcpyFunction(*c) != nullptr) return memcpyStmt(*c);
+  // STN-273: a vector store as a statement.
+  if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && c->getStmtClass() == Stmt::CallExprClass &&
+                                             intrinsicCall(*c, types_.context()))
+    if (auto mem = memoryIntrinsic(c->getDirectCallee()->getName()); mem && mem->store)
+      return vectorAccess(*c, *mem, true);
   if (const auto* b = dyn_cast<BinaryOperator>(e)) {
     if (b->getOpcode() == BO_Comma)  // sekvenserad: varje led är en "sats"
       return all(exprStmt(b->getLHS()), exprStmt(b->getRHS()));

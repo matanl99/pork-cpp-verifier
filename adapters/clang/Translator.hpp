@@ -4,6 +4,7 @@
 #pragma once
 
 #include "Intrinsics.hpp"
+#include "VectorPlace.hpp"
 #include "LibraryOrigin.hpp"
 #include "CTranslate.hpp"
 #include "Lookup.hpp"
@@ -365,6 +366,8 @@ class Translator {
   std::optional<Text> simdExpr(const Expr* e);
   Text intrinsicInline(const CallExpr& c);
   Text vectorLoad(const CallExpr& c, const MemoryIntrinsic& m);  // SLV-262
+  Text vectorStore(const CallExpr& c, const MemoryIntrinsic& m);  // SLV-262
+  Text vectorRange(const VectorPlace& place, std::uint64_t count, const std::string& what, std::string& at);
   std::vector<std::string> intrinsicStack_;  // the intrinsics being inlined, outermost first
   void simdWrap64();
   Text simdWrap(BinaryOperatorKind op, QualType et, const std::string& a, const std::string& b);
