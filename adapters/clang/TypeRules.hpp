@@ -7,6 +7,7 @@
 #include "Atomics.hpp"
 #include "CObservingArray.hpp"
 #include "LibraryOrigin.hpp"
+#include "VectorTypes.hpp"
 #include "MutableLambda.hpp"
 #include <set>
 
@@ -301,6 +302,10 @@ class TypeRules {
       return (b->isInteger() || b->isFloatingPoint() || b->isNullPtrType()) ? std::nullopt
                                                                             : std::optional<std::string>("");
     if (c->isEnumeralType()) return std::nullopt;
+    if (const auto* v = vectorType(c)) {  // STN-269
+      if (auto r = vectorReason(*v, ctx_)) return " (" + *r + ")";
+      return std::nullopt;
+    }
     if (const CXXRecordDecl* rd = c->getAsCXXRecordDecl()) {
       if (auto r = recordReason(*rd)) {
         // The way to the union is told once, by the outermost type: a walk

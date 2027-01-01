@@ -43,7 +43,7 @@ int use_holder(int x) {
 }
 
 typedef int wide_t __attribute__((mode(DI)));
-typedef int vec_t __attribute__((vector_size(16)));
+typedef int vec_t __attribute__((vector_size(8)));
 struct __attribute__((may_alias)) Alias {
   int v;
 };

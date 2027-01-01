@@ -56,6 +56,7 @@ Legend:
 | Enum values | A switch with a case for every enumerator can take no case | Same path as Stone | A conversion outside the range of an enum without a fixed type is checked | An enum with a fixed type can hold any value of that type. Silver assumes inputs only within the enum's range. | STN-13, SLV-11, SLV-22 |
 | Unsigned wraparound, lossy integer conversions | — | — | Checked only with `--silver-strict` | Both are defined behaviour in C++, so plain Silver allows them. | SLV-29, SLV-30 |
 | Floating-point rounding and accuracy | — | — | — | Not covered. Write a `PORK_POST` with a bound to state an accuracy requirement. | |
+| Vector types and x86 intrinsics (SIMD) | Value types: `vector_size` and `ext_vector_type` of 16, 32 or 64 bytes with a power of two of integer, float or double lanes, `__m128` to `__m512`; element-wise operators, `v[k]`, shuffles, conversions; the intrinsics that are value operations (`summaries/intrinsics.txt`) | A vector is one value: writing a lane makes it depend on what was written | Not yet: `not silver (not supported yet)` (planned SLV-255) | Rejected: loads, stores, gathers, processor state (`_mm_getcsr`), undefined lanes (`_mm_undefined_ps`, shuffle lane -1), other lane counts and sizes, bool lanes, NEON and SVE, `std::simd`. | STN-269 |
 
 ## Hidden state, effects and code that runs
 

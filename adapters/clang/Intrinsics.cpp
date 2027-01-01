@@ -1,0 +1,81 @@
+#include "Intrinsics.hpp"
+
+#include <clang/AST/ASTContext.h>
+#include <clang/AST/Decl.h>
+#include <clang/Basic/SourceManager.h>
+#include <clang/Lex/Lexer.h>
+
+#include <unordered_set>
+
+namespace pork {
+
+using namespace clang;
+
+namespace {
+
+const std::unordered_set<std::string_view>& intrinsics() {
+  static const std::unordered_set<std::string_view> names = [] {
+    std::unordered_set<std::string_view> out;
+    std::string_view text = builtinIntrinsicsText();
+    while (!text.empty()) {
+      auto end = text.find('\n');
+      std::string_view line = text.substr(0, end);
+      text = end == std::string_view::npos ? std::string_view{} : text.substr(end + 1);
+      while (!line.empty() && (line.back() == ' ' || line.back() == '\r')) line.remove_suffix(1);
+      if (line.empty() || line.front() == '#') continue;
+      out.insert(line);
+    }
+    return out;
+  }();
+  return names;
+}
+
+// A header of clang's resource directory, where the intrinsics live.
+bool resourceHeader(SourceLocation loc, const SourceManager& sm) {
+  if (loc.isInvalid()) return false;
+  std::string_view file = sm.getFilename(sm.getSpellingLoc(loc));
+  return file.find("/lib/clang/") != std::string_view::npos && file.find("/include/") != std::string_view::npos;
+}
+
+bool takesPointer(const FunctionDecl& fd) {
+  if (fd.getReturnType()->isPointerType()) return true;
+  for (const ParmVarDecl* p : fd.parameters())
+    if (p->getType()->isPointerType()) return true;
+  return false;
+}
+
+}  // namespace
+
+bool valueIntrinsic(std::string_view name) { return intrinsics().contains(name); }
+
+std::optional<std::optional<std::string>> intrinsicCall(const CallExpr& c, const ASTContext& ctx) {
+  const FunctionDecl* fd = c.getDirectCallee();
+  if (fd == nullptr) return std::nullopt;
+  const SourceManager& sm = ctx.getSourceManager();
+  std::string name = fd->getNameAsString();
+  if (fd->getBuiltinID() != 0 && name.starts_with("__builtin_ia32_")) {
+    // A macro intrinsic (`_mm_shuffle_epi32`) expands to its builtin,
+    // written in the header's definition of the macro.
+    if (SourceLocation loc = c.getBeginLoc(); loc.isMacroID() && resourceHeader(sm.getSpellingLoc(loc), sm)) {
+      StringRef macro = Lexer::getImmediateMacroName(loc, sm, ctx.getLangOpts());
+      if (valueIntrinsic(macro)) return std::optional<std::string>{};
+      if (!macro.empty())
+        return std::optional<std::string>{"calls the intrinsic '" + macro.str() +
+                                          "', which is not a value operation: it reads or writes through a pointer, "
+                                          "reads or writes processor state or leaves lanes undefined (STN-269)"};
+    }
+    return std::optional<std::string>{"calls the builtin '" + name +
+                                      "' (write the intrinsic of <immintrin.h> that names it, STN-269)"};
+  }
+  // _mm_getcsr and the like are library builtins declared in the headers,
+  // inside extern "C".
+  if (!resourceHeader(fd->getLocation(), sm) || !fd->getDeclContext()->getRedeclContext()->isFileContext())
+    return std::nullopt;
+  if (valueIntrinsic(name)) return std::optional<std::string>{};
+  std::string why = takesPointer(*fd) ? "it reads or writes through a pointer (loads and stores are a later step) (STN-269)"
+                    : fd->getReturnType()->isVectorType() ? "its result has undefined lanes (STN-269, STN-15)"
+                                                          : "it reads or writes processor state (STN-269)";
+  return std::optional<std::string>{"calls the intrinsic '" + name + "', which is not a value operation: " + why};
+}
+
+}  // namespace pork

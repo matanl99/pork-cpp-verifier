@@ -36,6 +36,7 @@
 #include "Initialization.hpp"
 #include "OwnerOrigins.hpp"
 #include "TypeRules.hpp"
+#include "VectorTypes.hpp"
 #include "VlaPointer.hpp"
 #include "Crtp.hpp"
 #include "LibraryOrigin.hpp"
@@ -651,6 +652,7 @@ class Checker {
   ExprPart exprWrapper(const Expr* e, bool effectHere);
   Reason exprMember(const MemberExpr* m, bool effectHere);
   ExprPart exprSubscript(const Expr* e);
+  ExprPart exprVector(const Expr* e);
   ExprPart exprInitializer(const Expr* e);
   Reason exprConstruct(const CXXConstructExpr* ce, bool effectHere);
   Reason exprUnary(const UnaryOperator* u);
@@ -759,7 +761,14 @@ class Checker {
         if (types_.context().getAsConstantArrayType(c->getSubExpr()->getType()))
           return std::string("unsupported cast: ") + c->getCastKindName() + kArrayFormsHint;
         return std::string("unsupported cast: ") + c->getCastKindName();
+      // STN-269: a scalar broadcast to every lane.
+      case CK_VectorSplat:
+        return pass(c->getSubExpr());
       case CK_BitCast:
+        // STN-269: a vector read as another of the same size: its bits.
+        if (pork::vectorType(c->getType()) != nullptr && pork::vectorType(c->getSubExpr()->getType()) != nullptr &&
+            types_.isValueType(c->getType()) && types_.isValueType(c->getSubExpr()->getType()))
+          return pass(c->getSubExpr());
         // STN-254: a pointer to an array given where a pointer to an array
         // of variable length is expected (`&a` for `const T (*)[n]`). The
         // lengths shall be equal (C11 6.7.6.2p6), which Silver checks at

@@ -17,6 +17,11 @@ Text Translator::cType(QualType t) {
     if (spec->getTemplateArgs()[0].getAsType()->isVoidType()) return unitStruct();
     return cType(spec->getTemplateArgs()[0].getAsType());
   }
+  // SLV-255 (planned): Stone takes vector values (STN-269); Silver does
+  // not translate them yet.
+  if (const auto* v = t->getAs<VectorType>())
+    return fail("vector values (" + std::to_string(v->getNumElements()) + " lanes of " +
+                v->getElementType().getAsString() + ") (not translated yet)");
   if (const auto* bt = t->getAs<BuiltinType>()) {
     switch (bt->getKind()) {
       case BuiltinType::Bool: return "_Bool";

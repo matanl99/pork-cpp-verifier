@@ -115,6 +115,13 @@ add_custom_command(OUTPUT ${throw_tables}
 configure_file(summaries/attributes.txt ${CMAKE_CURRENT_BINARY_DIR}/generated/attributes.txt COPYONLY)
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/summaries/attributes.txt PORK_KNOWN_ATTRIBUTES)
 configure_file(adapters/clang/KnownAttributes.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/KnownAttributes.cpp @ONLY)
+# summaries/intrinsics.txt is built into the binary (STN-269, the value intrinsics), one string per name.
+configure_file(summaries/intrinsics.txt ${CMAKE_CURRENT_BINARY_DIR}/generated/intrinsics.txt COPYONLY)
+file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/summaries/intrinsics.txt pork_intrinsic_lines REGEX "^[A-Za-z_][A-Za-z0-9_]*$")
+list(TRANSFORM pork_intrinsic_lines PREPEND "    \"")
+list(TRANSFORM pork_intrinsic_lines APPEND "\",")
+list(JOIN pork_intrinsic_lines "\n" PORK_VALUE_INTRINSICS)
+configure_file(adapters/clang/ValueIntrinsics.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/ValueIntrinsics.cpp @ONLY)
 add_library(pork_clang STATIC
   ${throw_tables}
   adapters/clang/LocalCheck.cpp
@@ -123,6 +130,8 @@ add_library(pork_clang STATIC
   adapters/clang/ContractFiles.cpp
   adapters/clang/Attributes.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/generated/KnownAttributes.cpp
+  adapters/clang/Intrinsics.cpp
+  ${CMAKE_CURRENT_BINARY_DIR}/generated/ValueIntrinsics.cpp
   adapters/clang/LockRegions.cpp
   adapters/clang/CheckerStatements.cpp
   adapters/clang/CheckerStreams.cpp
@@ -411,6 +420,9 @@ add_test(NAME annotation_queries
           ${CMAKE_CURRENT_SOURCE_DIR}/adapters)
 add_test(NAME annotation_queries_self
   COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_annotation_queries.py --self-test)
+# STN-269: the generated list of value intrinsics keeps its exclusions.
+add_test(NAME intrinsics_list COMMAND Python3::Interpreter -I
+  ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_intrinsics_list.py)
 add_test(NAME library_origin COMMAND Python3::Interpreter -I
   ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_library_origin.py)
 add_test(NAME shield_cli COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_shield.py $<TARGET_FILE:pork>)

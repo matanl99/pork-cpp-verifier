@@ -3,6 +3,7 @@
 #include "LibraryOrigin.hpp"
 #include "OwnerConsumption.hpp"
 #include "Checker.hpp"
+#include "Intrinsics.hpp"
 #include "PostIdentity.hpp"
 #include "LocalOwner.hpp"
 #include "FunctionPointer.hpp"
@@ -145,6 +146,7 @@ Reason Checker::expr(const Expr* e) {
 
   if (const auto* dr = dyn_cast<DeclRefExpr>(e)) return declRef(dr);
   if (const auto* m = dyn_cast<MemberExpr>(e)) return exprMember(m, effectHere);
+  if (auto d = exprVector(e)) return d->reason;  // STN-269
   if (auto d = exprSubscript(e)) return d->reason;
 
   if (auto d = exprInitializer(e)) return d->reason;
@@ -736,6 +738,32 @@ Reason Checker::exprMember(const MemberExpr* m, bool effectHere) {
   return member(m);
 }
 
+// STN-269: the operations of a supported vector value: an element v[k],
+// __builtin_shufflevector with constant lanes other than -1, and
+// __builtin_convertvector. (The element-wise operators are those of the
+// scalars; vectorCast takes the casts.)
+Checker::ExprPart Checker::exprVector(const Expr* e) {
+  if (const auto* a = dyn_cast<ArraySubscriptExpr>(e); a != nullptr && types_.isValueType(a->getBase()->getType()) &&
+                                                       pork::vectorType(a->getBase()->getType()) != nullptr) {
+    markRead(a->getBase());
+    return Decided{all(expr(a->getBase()), expr(a->getIdx()))};
+  }
+  if (const auto* sv = dyn_cast<ShuffleVectorExpr>(e)) {
+    // The two-operand form takes its lanes from a vector at run time.
+    if (sv->getNumSubExprs() < 3)
+      return Decided{std::string("__builtin_shufflevector with a vector of indices, which are not constants (STN-269)")};
+    for (unsigned k = 2; k < sv->getNumSubExprs(); ++k) {
+      std::optional<llvm::APSInt> lane = sv->getExpr(k)->getIntegerConstantExpr(types_.context());
+      if (!lane) return Decided{std::string("__builtin_shufflevector with a lane that is not a constant")};
+      if (lane->isNegative())
+        return Decided{std::string("__builtin_shufflevector with lane -1, which leaves the lane undefined (STN-15)")};
+    }
+    return Decided{all(expr(sv->getExpr(0)), expr(sv->getExpr(1)))};
+  }
+  if (const auto* cv = dyn_cast<ConvertVectorExpr>(e)) return Decided{expr(cv->getSrcExpr())};
+  return std::nullopt;
+}
+
 Checker::ExprPart Checker::exprSubscript(const Expr* e) {
   if (const auto* subscript = dyn_cast<ArraySubscriptExpr>(e))
     if (ownership_ && ownership_->owner()) {
@@ -1055,6 +1083,13 @@ Checker::ExprPart Checker::exprCall(const Expr* e, bool effectHere) {
     if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && c->getStmtClass() == Stmt::CallExprClass)
       if (const VarDecl* p = pointerCalleeOf(*c); p != nullptr && openPointers_.contains(p))
         return Decided{openPointerCall(*c, *p, effectHere)};
+    // STN-269: an intrinsic of clang's x86 headers that is a value
+    // operation; its body is the header's, not judged here.
+    if (const auto* c = dyn_cast<CallExpr>(e); c != nullptr && c->getStmtClass() == Stmt::CallExprClass)
+      if (std::optional<Reason> r = intrinsicCall(*c, types_.context())) {
+        if (*r) return Decided{*r};
+        return Decided{args(c->arguments())};
+      }
     auto parts = callParts(e);
     if (!parts) return Decided{parts.error()};
     return Decided{callWith(*parts, effectHere)};

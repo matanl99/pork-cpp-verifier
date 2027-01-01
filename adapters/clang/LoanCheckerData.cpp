@@ -2046,7 +2046,8 @@ bool LoanChecker::withoutLoanEffect(const Stmt* st) {
              CXXTypeidExpr,  // an object with static storage (places); LocalCheck allows only queries
              CXXInheritedCtorInitExpr,  // STN-217: LocalCheck allows only values that borrow nothing
              ArrayInitIndexExpr, CXXRewrittenBinaryOperator, CXXParenListInitExpr, NullStmt,
-             CompoundLiteralExpr>(st) ||  // STN-260: a struct of C, which holds no loan
+             CompoundLiteralExpr,  // STN-260: a struct of C, which holds no loan
+             ShuffleVectorExpr, ConvertVectorExpr>(st) ||  // STN-269: vector values, which hold no loan
          (isa<AttributedStmt>(st) && isHintOnly(*llvm::cast<AttributedStmt>(st))) ||
          !assumptions(st).empty();  // STN-221: not evaluated; LocalCheck allows only a pure condition
 }

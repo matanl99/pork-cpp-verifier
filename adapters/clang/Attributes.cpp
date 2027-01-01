@@ -5,6 +5,7 @@
 #include "Attributes.hpp"
 #include "LocalCheck.hpp"
 #include "LibraryOrigin.hpp"
+#include "VectorTypes.hpp"
 
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/Attr.h>
@@ -175,6 +176,8 @@ struct Walk {
     // vector_size and ext_vector_type leave no attribute: they make a
     // vector type, which is what the attribute names.
     if (isa<VectorType>(ty) && !found) {
+      // STN-269: a supported vector type is a value type.
+      if (!vectorReason(*cast<VectorType>(ty), ctx)) return;
       std::string name = isa<ExtVectorType>(ty) ? "clang::ext_vector_type" : "gnu::vector_size";
       if (!knownAttribute(name)) found = "attribute '" + name + "' on a type is not one Stone knows (STN-251)";
       return;

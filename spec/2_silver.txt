@@ -5549,7 +5549,9 @@ after `union U y = x;` (the copy carries b active with one byte written,
 == Vectors ==
 
 SLV-255  Vector values and intrinsics
-Planned. Silver shall translate the vector values of STN-269 to C vectors
+Planned. Until it is implemented, a function with a vector value is `not
+silver (not supported yet): Silver does not handle vector values (4 lanes
+of int) yet`. Silver shall translate the vector values of STN-269 to C vectors
 with the semantics clang gives them, and check each lane as a scalar of
 its type where clang's semantics leave a runtime error:
 (a) integer operations wrap: `+`, `-`, `*` and unary `-` on integer lanes,

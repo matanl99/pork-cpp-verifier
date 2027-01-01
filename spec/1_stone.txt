@@ -8177,7 +8177,7 @@ one is allowed); `reinterpret_cast` and `memcpy` between members' types
 (STN-19, unchanged).
 
 STN-269  Vector types and value intrinsics
-Planned. A vector type shall be a value type when it is supported: a type
+A vector type shall be a value type when it is supported: a type
 with clang's or GCC's `vector_size` attribute or clang's `ext_vector_type`,
 whose element is an integer type other than bool, float or double, whose
 number of lanes is a power of two, and whose size, the lanes times the
@@ -8191,9 +8191,8 @@ not a power of two (`ext_vector_type(3)`, which clang pads to 4 lanes),
 8-byte vectors, which include `__m64` (the MMX type, an 8-byte integer
 vector), bool vectors, vectors of pointers, and the ARM NEON and SVE types
 (Silver's data model is x86-64, SLV-2; they wait for an AArch64 target).
-For a supported type, STN-251 does not apply to the attribute; the case in
-corpus 990 that expects `attribute 'gnu::vector_size' on a type` shall be
-changed to an unsupported form when this rule is implemented.
+For a supported type, STN-251 does not apply to the attribute; for an
+unsupported one it still does (corpus 990 has an 8-byte vector).
 A vector may be a local, field, element, parameter, result or capture like
 any value type; a local shall be initialised in its declaration (STN-15).
 The operations of a supported vector value shall be Stone: copy and
@@ -8211,13 +8210,26 @@ and the headers it includes) shall be Stone when the intrinsic is a value
 operation: its result depends only on its arguments, it reads and writes
 no state, and every lane of its result is defined. The value operations
 are listed as data (`summaries/intrinsics.txt`, one name per line, as for
-the attribute list of STN-251); an intrinsic not on the list is rejected
-with a reason that names it. Not on the list, with the reason given:
+the attribute list of STN-251, written by tools/intrinsics_list.py from
+clang's headers); an intrinsic not on the list is rejected with a reason
+that names it. An intrinsic is a function or a function-like macro of a
+header in clang's resource directory; a macro intrinsic
+(`_mm_shuffle_epi32`) is the `__builtin_ia32_` builtin its expansion
+calls, and a builtin called by any other code is rejected (write the
+intrinsic). A macro is a value operation only when it is an expression
+(not a statement such as `_MM_TRANSPOSE4_PS`) and names no intrinsic that
+is not one (`_mm_load_ps1` is `_mm_load1_ps`, a load). The list is narrow
+where the headers are: a masked builtin given `_mm512_undefined_ph()` for
+lanes its mask keeps is left off, though every lane is defined. Not on the list, with the reason given:
 intrinsics with a pointer parameter or result (loads, stores, gathers,
 prefetches; a later step), intrinsics that read or write processor state
 (`_mm_getcsr`, `_mm_setcsr`, fences, `_mm_pause`, `__rdtsc`, `_rdrand*`,
-`_rdseed*`), and intrinsics whose result has undefined lanes
-(`_mm_undefined_ps` and the like, STN-15). Its body is part of the system
+`_rdseed*`; every intrinsic without a result), and intrinsics whose result
+has undefined lanes (`_mm_undefined_ps` and the like, and the casts from
+128 to 256 or 512 bits, whose upper lanes clang leaves unspecified;
+STN-15). Floating intrinsics round as the control word says, as the float
+operators do; Stone code cannot change it, since `_mm_setcsr` is not on
+the list. Its body is part of the system
 header and is not judged by Stone; Silver translates it (SLV-255). The
 target features an intrinsic needs (`-mavx2`) are the build's: the program
 does not compile without them, and whether the CPU that runs it has them
@@ -8227,5 +8239,6 @@ or a union read as a vector) stays outside this step: such a union is not
 a scalar union (planned STN-268). std::experimental::simd and std::simd
 are not covered by this rule (later steps).
 Rejected: the unsupported vector types above, an intrinsic not on the
-list, `__builtin_shufflevector` with a lane -1 or a non-constant index,
+list, `__builtin_shufflevector` with a lane -1 or a non-constant index (also
+the two-operand form, whose indices are a vector),
 and inline assembly (STN-13, unchanged).
