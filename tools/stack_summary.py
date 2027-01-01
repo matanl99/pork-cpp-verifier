@@ -77,10 +77,15 @@ bound of the values rtld itself stores into it: the minimal malloc of
 the loader, stored at start-up as an lea of one of its functions, and
 libc's malloc@GLIBC_2.2.5, which rtld looks up by name once libc is
 loaded. The slot is the one rtld stores the result of looking up
-"malloc" into; every rip-relative write into it in the loader's code
-shall be one of those two, read from the straight-line code before it,
-or the line is unknown. The line's keyword gets `-rtldmalloc`, which pork
-names as the assumption `__rtld_malloc holds rtld's minimal malloc or
+"malloc" into, by the routine rtld also calls with "free"; every
+rip-relative write into it in the loader's code shall be one of those
+two, read from the straight-line code before it, the slot's address
+shall not be used otherwise (an lea, an immediate, a relocation that
+writes it or holds its address) and it shall start as zero, or the line
+is unknown. A store through a pointer to a neighbouring object plus a
+displacement is not seen: the assumption covers it. The line's keyword
+gets `-rtldmalloc`, which pork names as the assumption `__rtld_malloc
+holds only what rtld stores into it by name: its minimal malloc or
 libc's malloc`. Every other call through a pointer stays unknown.
 
 The unwinder is not walked: a call of _Unwind_RaiseException,
@@ -515,18 +520,31 @@ class Library:
             self.whole = instructions(run("objdump", "-d", "--no-show-raw-insn", "-M", "att", "--wide", self.path))
         return self.whole
 
-    def cstring(self, vaddr):
-        """The NUL-terminated string at vaddr in a section with file contents, or None."""
+    def section_bytes(self, vaddr):
+        """(the file's bytes, the offset of vaddr, the end of its section) for
+        a section with file contents that holds vaddr; None in a NOBITS
+        section (zero at start), or ValueError when no section holds it."""
         with open(self.path, "rb") as f:
             elf = f.read()
         shoff, = struct.unpack_from("<Q", elf, 0x28)
         shentsize, shnum = struct.unpack_from("<HH", elf, 0x3a)
         for k in range(shnum):
             _, kind, _, addr, offset, size = struct.unpack_from("<IIQQQQ", elf, shoff + k * shentsize)
-            if kind != 8 and addr and addr <= vaddr < addr + size:  # not NOBITS
-                end = elf.find(b"\0", offset + vaddr - addr, offset + size)
-                return None if end < 0 else elf[offset + vaddr - addr:end].decode("latin-1")
-        return None
+            if addr and addr <= vaddr < addr + size:
+                return None if kind == 8 else (elf, offset + vaddr - addr, offset + size)
+        raise ValueError(f"no section has {vaddr:#x}")
+
+    def cstring(self, vaddr):
+        """The NUL-terminated string at vaddr in a section with file contents, or None."""
+        try:
+            found = self.section_bytes(vaddr)
+        except ValueError:
+            return None
+        if found is None:
+            return None
+        elf, at, stop = found
+        end = elf.find(b"\0", at, stop)
+        return None if end < 0 else elf[at:end].decode("latin-1")
 
 
 def instructions(out):
@@ -688,15 +706,23 @@ class Walker:
             elif m and not op.startswith(("cmp", "test", "bt", "push", "call", "j", "nop", "prefetch")):
                 stores.setdefault(int(m.group(1), 16), []).append(i)
         values = {slot: [self.stored(lib, code, targets, i) for i in idx] for slot, idx in stores.items()}
-        slots = [s for s, vs in values.items() if ("lookup", "malloc") in vs]
+        looked_up = lambda v, name: v is not None and v[0] == "lookup" and v[1] == name
+        slots = [s for s, vs in values.items() if any(looked_up(v, "malloc") for v in vs)]
         if not slots:
             return None
         if len(slots) > 1:
             raise Unknown(f"{lib.short}: rtld stores the malloc it looks up into more than one place")
         slot = slots[0]
+        # The lookup by name: one routine, which rtld also calls for free.
+        callees = {v[2] for v in values[slot] if looked_up(v, "malloc")}
+        everything = [v for vs in values.values() for v in vs]
+        if len(callees) != 1 or not any(looked_up(v, "free") and v[2] in callees for v in everything):
+            raise Unknown(f"{lib.short}: the call that gives __rtld_malloc libc's malloc is not one routine "
+                          "that also looks up free")
+        self.slot_alone(lib, slot)
         found = []
         for i, v in zip(stores[slot], values[slot]):
-            if v == ("lookup", "malloc"):
+            if looked_up(v, "malloc"):
                 found.append(("import", "malloc@GLIBC_2.2.5"))
             elif v is not None and v[0] == "fn":
                 found.append(("fn", lib, v[1]))
@@ -706,12 +732,46 @@ class Walker:
         return slot, tuple(dict.fromkeys(found))
 
     @staticmethod
+    def slot_alone(lib, slot):
+        """Unknown unless the slot's own address is used only by the
+        rip-relative instructions that read, call or write it: no lea of
+        it, no immediate equal to it, no relocation that writes it or
+        holds its address, and it starts as zero. (A pointer to a
+        neighbouring object plus a displacement is not seen: the
+        assumption names that only rtld's stores write the slot.)"""
+        for at, op, args in lib.all_code():
+            m = re.search(r"\(%rip\)[^#]*#\s*([0-9a-f]+)", args)
+            if op.startswith("lea") and m and int(m.group(1), 16) == slot:
+                raise Unknown(f"the address of __rtld_malloc is taken at {lib.short}+{at:#x}")
+            if any(int(x, 16) == slot for x in re.findall(r"\$(0x[0-9a-f]+)", args)):
+                raise Unknown(f"the address of __rtld_malloc is an immediate at {lib.short}+{at:#x}")
+        for line in run("readelf", "-W", "-r", lib.path).splitlines():
+            f = line.split()
+            if len(f) < 3 or not re.fullmatch(r"[0-9a-f]+", f[0]):
+                continue
+            # The address it holds: a RELATIVE one's addend (the last
+            # field, without a symbol), or a symbol's value plus addend.
+            addend = re.search(r"([+-]) ([0-9a-f]+)$", line)
+            if "RELATIVE" in f[2] and re.fullmatch(r"[0-9a-f]+", f[-1]):
+                value = int(f[-1], 16)
+            elif addend and len(f) >= 5 and re.fullmatch(r"[0-9a-f]+", f[3]):
+                value = int(f[3], 16) + int(addend.group(2), 16) * (1 if addend.group(1) == "+" else -1)
+            else:
+                value = None
+            if int(f[0], 16) == slot or value == slot:
+                raise Unknown(f"a relocation {'writes' if int(f[0], 16) == slot else 'holds the address of'} "
+                              f"__rtld_malloc in {lib.short}")
+        found = lib.section_bytes(slot)
+        if found is not None and any(found[0][found[1]:found[1] + 8]):
+            raise Unknown(f"__rtld_malloc does not start as zero in {lib.short}")
+
+    @staticmethod
     def stored(lib, code, targets, i):
         """The value the store code[i] writes, from the straight-line code
         before it (back to a jump target, a jump, a ret or a function's
         start): ("fn", address) for an lea of a function of lib,
-        ("lookup", name) for the result of a direct call made with an lea
-        of the string name in %rsi, or None."""
+        ("lookup", name, callee) for the result of a direct call of callee
+        made with an lea of the string name in %rsi, or None."""
         src = code[i][2].split(",")[0].strip()
         if FAMILY.get(src) != src:
             return None  # not a whole 64-bit register
@@ -737,7 +797,7 @@ class Walker:
                 for r in CALLER_SAVED:
                     regs.pop(r, None)
                 if name is not None and name[0] == "str":
-                    regs["%rax"] = ("lookup", name[1])
+                    regs["%rax"] = ("lookup", name[1], int(args.split()[0], 16))
             elif op.startswith(("cmp", "test", "nop", "endbr", "push")):
                 pass
             elif plain(op) and dest is not None:

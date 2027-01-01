@@ -138,7 +138,7 @@ struct StackSummary {
 // SLV-251: the assumption a `-nonfatal` line adds to the verdict.
 inline constexpr std::string_view kFatalPathNotTaken = "the fatal-error path is not taken";
 // SLV-251: the assumption of a `-rtldmalloc` line.
-inline constexpr std::string_view kRtldMalloc = "__rtld_malloc holds rtld's minimal malloc or libc's malloc";
+inline constexpr std::string_view kRtldMalloc = "__rtld_malloc holds only what rtld stores into it by name: its minimal malloc or libc's malloc";
 // SLV-251: the qualified name whose use in the program makes `-nohandler`
 // lines unusable.
 inline constexpr std::string_view kSetNewHandler = "std::set_new_handler";

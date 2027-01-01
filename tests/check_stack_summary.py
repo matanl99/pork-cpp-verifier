@@ -1053,7 +1053,10 @@ REASONS = {
 # A dynamic loader's __rtld_malloc (SLV-251): rtld stores its minimal malloc
 # at start-up and the malloc it looks up by name later; a call through the
 # slot takes the larger. With BAD, a third store of another value; with
-# JOIN, a store reached by a jump with another value.
+# JOIN, a store reached by a jump with another value; TAKEN, a store
+# through the slot's address; RELOC, its address in data; INIT, a slot
+# that does not start as zero; OTHER, free looked up by another routine
+# than malloc (so the malloc lookup is no lookup by name we know).
 RTLD = r"""
     .text
     .globl __tls_get_addr
@@ -1084,6 +1087,14 @@ lookup:
     .cfi_endproc
     .size lookup, .-lookup
 
+    .type other_lookup, @function
+other_lookup:
+    .cfi_startproc
+    xor %eax, %eax
+    ret
+    .cfi_endproc
+    .size other_lookup, .-other_lookup
+
     .type init_stubs, @function
 init_stubs:
     .cfi_startproc
@@ -1104,6 +1115,17 @@ init_real:
     lea name_calloc(%rip), %rsi
     call lookup
     mov %rax, calloc_slot(%rip)
+    lea name_free(%rip), %rsi
+.ifdef OTHER
+    call other_lookup
+.else
+    call lookup
+.endif
+    mov %rax, free_slot(%rip)
+.ifdef TAKEN
+    lea rtld_slot(%rip), %rdi
+    mov %rax, (%rdi)
+.endif
 .ifdef BAD
     mov %rdi, rtld_slot(%rip)
 .endif
@@ -1124,11 +1146,22 @@ name_malloc:
     .asciz "malloc"
 name_calloc:
     .asciz "calloc"
+name_free:
+    .asciz "free"
     .data
 rtld_slot:
+.ifdef INIT
+    .quad 1
+.else
     .quad 0
+.endif
 calloc_slot:
     .quad 0
+free_slot:
+    .quad 0
+.ifdef RELOC
+    .quad rtld_slot
+.endif
 """
 MALLOC = r"""
     .text
@@ -1173,7 +1206,7 @@ def main():
         subprocess.run([cc, "-shared", "-nostdlib", f"-Wl,--version-script={tmp / 'm.map'}", "-o",
                         str(tmp / "libm.so"), str(tmp / "m.s")], check=True)
         rtld = {}
-        for bad in (False, "BAD", "JOIN"):
+        for bad in (False, "BAD", "JOIN", "TAKEN", "RELOC", "INIT", "OTHER"):
             subprocess.run([cc, "-shared", "-nostdlib", "-o", str(tmp / "ld.so")] +
                            ([f"-Wa,--defsym,{bad}=1"] if bad else []) + [str(tmp / "r.s")], check=True)
             rtld[bad] = subprocess.run([sys.executable, "-I", str(TOOL), "--lib", str(tmp / "ld.so"),
@@ -1276,8 +1309,13 @@ def main():
     for want in ("stack-rtldmalloc __tls_get_addr 344", "inserted-rtldmalloc 344"):
         if want not in rtld[False].stdout.splitlines():
             failures.append(f"__rtld_malloc: no '{want}': {rtld[False].stdout}{rtld[False].stderr}")
-    for bad in ("BAD", "JOIN"):
-        if "the store into __rtld_malloc at ld.so+" not in rtld[bad].stderr or \
+    for bad, why in (("BAD", "the store into __rtld_malloc at ld.so+"),
+                     ("JOIN", "the store into __rtld_malloc at ld.so+"),
+                     ("TAKEN", "the address of __rtld_malloc is taken at ld.so+"),
+                     ("RELOC", "a relocation holds the address of __rtld_malloc"),
+                     ("INIT", "__rtld_malloc does not start as zero"),
+                     ("OTHER", "is not one routine that also looks up free")):
+        if why not in rtld[bad].stderr or \
                 any(l.startswith(("stack", "inserted")) for l in rtld[bad].stdout.splitlines()):
             failures.append(f"__rtld_malloc ({bad}): should be unknown: {rtld[bad].stdout}{rtld[bad].stderr}")
     if versioned.returncode != 0:

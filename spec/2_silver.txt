@@ -5303,8 +5303,8 @@ a bounded number of times, and no depth line gives the bound`); no
 A line may end its keyword with `-rtldmalloc` (after `-depth`): its bytes
 count calls through glibc's __rtld_malloc as the larger of the values
 the dynamic loader itself stores there; the verdict then has the
-assumption `assuming __rtld_malloc holds rtld's minimal malloc or libc's
-malloc`. `inserted-...-rtldmalloc` adds the same assumption.
+assumption `assuming __rtld_malloc holds only what rtld stores into it
+by name: its minimal malloc or libc's malloc`. `inserted-...-rtldmalloc` adds the same assumption.
 A later plain line for the same name drops these conditions.
 A function without a definition that may throw is named by a line
 `throws <name>` (a linker name or a qualified name, as for `stack`); its
@@ -5375,9 +5375,16 @@ A call through glibc's __rtld_malloc in the dynamic loader (the slot into
 which rtld stores the result of looking up "malloc" by name) counts the
 larger bound of the values rtld stores there: its minimal malloc in the
 loader, an lea of one of its functions, and libc's malloc@GLIBC_2.2.5
-(with that malloc's own keywords); the line gets `-rtldmalloc`. A store
-into the slot that is neither makes such a line unknown, and any other
-call through a pointer stays unknown. glibc's fatal-error exits include
+(with that malloc's own keywords); the line gets `-rtldmalloc`. The
+lookup is a direct call with the string "malloc" in %rsi, of the routine
+rtld also calls with "free". A rip-relative store into the slot that is
+neither, a use of the slot's address (an lea of it, an immediate equal to
+it, a relocation that writes it or holds its address) or a slot that does
+not start as zero makes such a line unknown. A store through a pointer
+to a neighbouring object plus a displacement is not seen: the assumption
+names that only rtld's stores write the slot (it lies in the loader's
+RELRO data, which only start-up code can write). Any other call through
+a pointer stays unknown. glibc's fatal-error exits include
 the loader's _dl_fatal_printf.
 Pork's contract markers (PORK_PRE, PORK_POST and the others) are calls only
 in the analysis; the build that wrote the frames has them, with their
