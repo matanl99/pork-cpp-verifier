@@ -939,6 +939,17 @@ def main():
         subprocess.run([cc, "-shared", "-nostdlib", "-Wl,-Bsymbolic", "-o", str(lib), str(tmp / "t.s")], check=True)
         run = subprocess.run([sys.executable, "-I", str(TOOL), "--lib", str(lib), "--inserted", "leaf",
                               "--inserted", "framed", *EXPECT], capture_output=True, text=True)
+        # The exception tables' CIE with a letter the reader does not know:
+        # after R (the starts are known), only its functions are unknown;
+        # before R, which function an entry covers is not known, and every
+        # function of the library is.
+        broken = {}
+        for aug, names in ((b"zRX", ("lp_deep", "framed")), (b"zXR", ("lp_deep", "framed"))):
+            data = lib.read_bytes()
+            assert data.count(b"zLR\0") == 1, "one CIE with an LSDA"
+            (tmp / "libb.so").write_bytes(data.replace(b"zLR\0", aug + b"\0"))
+            broken[aug] = subprocess.run([sys.executable, "-I", str(TOOL), "--lib", str(tmp / "libb.so"), *names],
+                                         capture_output=True, text=True)
         (tmp / "v.s").write_text(VERSIONED)
         (tmp / "v.map").write_text(VERSIONS)
         (tmp / "u.s").write_text(USER)
@@ -997,6 +1008,12 @@ def main():
     if "stack-nonfatal" in counted.stdout or "alloc: unknown: " not in counted.stderr or \
             "recursive" not in counted.stderr:
         failures.append("--count-fatal-paths: alloc should be unknown (the message routine recurses)")
+    for aug, want in ((b"zRX", ["lp_deep: unknown: lp_deep: its exception table cannot be read", "stack framed"]),
+                      (b"zXR", ["lp_deep: unknown: libb.so: an unwind entry of a CIE with augmentation 'zXR'",
+                                "framed: unknown: libb.so: an unwind entry"])):
+        for w in want:
+            if w not in broken[aug].stdout + broken[aug].stderr:
+                failures.append(f"augmentation {aug.decode()}: no '{w}': {broken[aug].stdout + broken[aug].stderr}")
     if versioned.returncode != 0:
         failures.append(f"versioned run: exit code {versioned.returncode}: {versioned.stderr}")
     if got.get("inserted") != EXPECT["framed"]:

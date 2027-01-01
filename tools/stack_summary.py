@@ -23,7 +23,9 @@ call; this holds also for a call that cannot return. Code no path
 reaches counts nothing. A call of a function that cannot return (no path from its entry
 or its landing pads reaches a ret, or a jump out to one that can) does
 not continue past the call. An exception table this reader cannot decode
-makes the function unknown. A cycle of jumps, each taken with %rsp at its function's entry
+makes the function unknown; so does a CIE with an augmentation it cannot
+read fully, for its functions, or for every function of the library when
+which function an entry covers cannot be read. A cycle of jumps, each taken with %rsp at its function's entry
 value (a helper that pops its frame and jumps back), is a loop, not
 recursion. Calls are followed through the
 libraries read: direct calls, the PLT and the GOT. A function without a
@@ -285,11 +287,16 @@ def read_landing_pads(path):
             _, j = sleb(elf, j)
             j = j + 1 if elf[head + 4] == 1 else uleb(elf, j)[1]
             fde_enc, lsda_enc = 0x00, 0xff
+            # complete: every letter read, so the FDEs' LSDA pointers are
+            # known; starts: the FDEs' start encoding is known (an R read,
+            # or no letter could have one).
+            complete, starts = aug in ("", "eh"), aug in ("", "eh")
             if aug.startswith("z"):
                 _, j = uleb(elf, j)
+                complete, seen_r = True, False
                 for c in aug[1:]:
                     if c == "R":
-                        fde_enc, j = elf[j], j + 1
+                        fde_enc, j, seen_r = elf[j], j + 1, True
                     elif c == "L":
                         lsda_enc, j = elf[j], j + 1
                     elif c == "P":
@@ -298,15 +305,31 @@ def read_landing_pads(path):
                         try:
                             _, j = encoded(elf, j, enc & 0x7f, here(j))
                         except ValueError:
+                            complete = False
                             break
                     elif c not in ("S", "B"):
+                        complete = False
                         break
-            cies[i] = (aug, fde_enc, lsda_enc)  # an FDE points at the length field
+                # Past an unread letter an R may still come.
+                starts = complete or seen_r
+            cies[i] = (aug, fde_enc, lsda_enc, complete, starts)  # an FDE points at the length field
         else:
-            aug, fde_enc, lsda_enc = cies.get(head - ident, ("", 0x00, 0xff))
+            cie = cies.get(head - ident)
+            if cie is None or not cie[4]:
+                # Which function this entry covers is not known.
+                out[None] = "an unwind entry " + ("whose CIE was not read" if cie is None else
+                                                  f"of a CIE with augmentation '{cie[0]}'") + " cannot be read"
+                i = end
+                continue
+            aug, fde_enc, lsda_enc, complete, _ = cie
             j = head + 4
+            start = None
             try:
                 start, j = encoded(elf, j, fde_enc, here(j))
+                if not complete:
+                    out[start] = None
+                    i = end
+                    continue
                 _, j = encoded(elf, j, fde_enc & 0x0f, here(j))
                 lsda = None
                 if aug.startswith("z"):
@@ -316,7 +339,10 @@ def read_landing_pads(path):
                 if lsda:
                     out[start] = call_sites(elf, at(lsda), start, at)
             except (ValueError, IndexError, struct.error):
-                out[start] = None
+                if start is None:
+                    out[None] = "an unwind entry's start cannot be read"
+                else:
+                    out[start] = None
         i = end
     return out
 
@@ -405,6 +431,8 @@ class Library:
         the entry has an exception table this reader cannot decode."""
         if not hasattr(self, "pads"):
             self.pads = read_landing_pads(self.path)
+        if None in self.pads:
+            raise Unknown(f"{self.short}: {self.pads[None]}")
         found = self.pads.get(start, [])
         if found is None:
             raise Unknown(f"{self.name(start)}: its exception table cannot be read")
