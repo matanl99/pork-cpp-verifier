@@ -7,6 +7,10 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Allocation
 
+- **std::unique_ptr's moves, operator[] and comparisons allocate
+  nothing** (STN-271 data). The move constructor and assignment run the
+  operations of the owned type and the deleter, so a destructor that
+  allocates still counts; std::default_delete is listed whole.
 - **`delete` of a local owner allocates nothing** (STN-270). The global
   operator delete the compiler declares itself counted as a trusted call
   that may allocate when a trust file named it; it is the library's, unless

@@ -135,6 +135,9 @@ member optional::reset [optional.mod] destroys
 
 # --- std::unique_ptr ------------------------------------------------------
 member unique_ptr::unique_ptr(0) [unique.ptr.single.ctor]
+member unique_ptr::unique_ptr(1) [unique.ptr.single.ctor] elements
+member unique_ptr::operator= [unique.ptr.single.asgn] elements
+member unique_ptr::operator[] [unique.ptr.runtime.observers]
 member unique_ptr::get [unique.ptr.single.observers]
 member unique_ptr::operator* [unique.ptr.single.observers]
 member unique_ptr::operator-> [unique.ptr.single.observers]
@@ -142,7 +145,9 @@ member unique_ptr::operator bool [unique.ptr.single.observers]
 member unique_ptr::release [unique.ptr.single.modifiers]
 member unique_ptr::swap [unique.ptr.single.modifiers]
 member unique_ptr::reset [unique.ptr.single.modifiers] destroys
-member default_delete::operator() [unique.ptr.dltr.dflt] destroys
+class default_delete [unique.ptr.dltr.dflt] destroys
+function operator== [unique.ptr.special] on unique_ptr
+function operator!= [unique.ptr.special] on unique_ptr
 
 # --- std::variant ---------------------------------------------------------
 member variant::index [variant.status]
