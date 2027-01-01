@@ -133,6 +133,7 @@ struct UnitNotes {
   std::map<std::string, std::string> receiptProblems;
   std::set<std::string> normalExits;
   std::set<std::string> requiredByDeclaration;
+  std::set<std::string> noAllocByDeclaration;  // STN-272
   std::set<std::string> trustedByDeclaration;
 };
 

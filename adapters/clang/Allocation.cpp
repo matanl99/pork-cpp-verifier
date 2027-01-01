@@ -265,7 +265,10 @@ class Collector : public DynamicRecursiveASTVisitor {
       library(f, at, implicit, args);
       return;
     }
-    if (hasAnnotation(f, Annotation::noAlloc) && trusted(f)) return;  // STN-272: believed
+    if (hasAnnotation(f, Annotation::noAlloc) && trusted(f) && !f.hasBody()) {  // STN-272: believed
+      events_.push_back(event(AllocEvent::Kind::assumed, f.getQualifiedNameAsString(), at, implicit));
+      return;
+    }
     if (trusted(f) && !f.hasBody()) {
       own(f.getQualifiedNameAsString() + " (trusted)", at, implicit);
       return;

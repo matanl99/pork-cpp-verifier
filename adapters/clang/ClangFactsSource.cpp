@@ -1922,7 +1922,9 @@ class Visitor : public DynamicRecursiveASTVisitor {
     f.required = hasAnnotation(*fd, Annotation::stone);
     if (const FunctionTemplateDecl* pt = fd->getPrimaryTemplate()) f.patternUsr = usrOf(*pt);
     f.trusted = hasAnnotation(*fd, Annotation::trusted);
-    f.noAlloc = hasAnnotation(*fd, Annotation::noAlloc);
+    f.noAlloc = hasAnnotation(*fd, Annotation::noAlloc) ||
+                (fd->getPrimaryTemplate() != nullptr &&
+                 hasAnnotation(*fd->getPrimaryTemplate()->getTemplatedDecl(), Annotation::noAlloc));
     if (!f.trusted) f.allocEvents = allocationEvents(*fd, trust_);  // STN-270
     f.isConsteval = fd->isConsteval();
     f.replacesAllocation = fd->isReplaceableGlobalAllocationFunction();
@@ -2535,14 +2537,17 @@ class Consumer : public SemaConsumer {
           }
           bool stone = hasAnnotation(*fd, Annotation::stone);
           bool trusted = hasAnnotation(*fd, Annotation::trusted);
+          bool noAlloc = hasAnnotation(*fd, Annotation::noAlloc);
           if (const FunctionTemplateDecl* pt = fd->getPrimaryTemplate()) {
             stone = stone || hasAnnotation(*pt->getTemplatedDecl(), Annotation::stone);
             trusted = trusted || hasAnnotation(*pt->getTemplatedDecl(), Annotation::trusted);
+            noAlloc = noAlloc || hasAnnotation(*pt->getTemplatedDecl(), Annotation::noAlloc);
           }
-          if (!stone && !trusted) return true;
+          if (!stone && !trusted && !noAlloc) return true;
           if (std::string u = usrOf(*named); !u.empty()) {
             if (stone) names.requiredByDeclaration.insert(u);
             if (trusted) names.trustedByDeclaration.insert(u);
+            if (noAlloc) names.noAllocByDeclaration.insert(u);
           }
           return true;
         }
@@ -3092,6 +3097,7 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
     names.project.insert(n.project.begin(), n.project.end());
     names.crtpBreaks.insert(n.crtpBreaks.begin(), n.crtpBreaks.end());
     names.requiredByDeclaration.insert(n.requiredByDeclaration.begin(), n.requiredByDeclaration.end());
+    names.noAllocByDeclaration.insert(n.noAllocByDeclaration.begin(), n.noAllocByDeclaration.end());
     names.trustedByDeclaration.insert(n.trustedByDeclaration.begin(), n.trustedByDeclaration.end());
   }
   if (translate_ && std::ranges::any_of(facts, [](const auto& entry) { return entry.second.replacement.has_value(); })) {
@@ -3113,8 +3119,11 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
     if (auto it = facts.find(usr); it != facts.end()) it->second.required = true;
   for (const std::string& usr : names.trustedByDeclaration)
     if (auto it = facts.find(usr); it != facts.end()) it->second.trusted = true;
+  for (const std::string& usr : names.noAllocByDeclaration)  // STN-272
+    if (auto it = facts.find(usr); it != facts.end()) it->second.noAlloc = true;
   for (auto& [usr, f] : facts)  // a mark on the template holds for its specializations
     if (!f.patternUsr.empty()) {
+      if (names.noAllocByDeclaration.contains(f.patternUsr)) f.noAlloc = true;
       if (names.requiredByDeclaration.contains(f.patternUsr)) f.required = true;
       if (names.trustedByDeclaration.contains(f.patternUsr)) f.trusted = true;
     }

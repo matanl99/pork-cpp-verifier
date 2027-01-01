@@ -158,9 +158,10 @@ struct DispatchCall {
 // it: "new Widget", "throw", "std::vector::push_back"). `call`: a call of
 // the function `usr` (named `what`), whose own answer counts. `closed`: a
 // dispatching call of `usr` on a class with internal linkage: `usr` and
-// every override of it in the run count.
+// every override of it in the run count. `assumed`: a call of the trusted
+// function `what`, marked PORK_NO_ALLOC: believed (STN-272).
 struct AllocEvent {
-  enum class Kind { own, call, closed };
+  enum class Kind { own, call, closed, assumed };
   Kind kind = Kind::own;
   std::string what;
   std::string usr{};
@@ -1027,6 +1028,9 @@ struct Verdict {
   // callees allocate nothing, otherwise the first allocation ("std::vector::
   // push_back at a.cpp:12 (in fill)"). nullopt below Stone.
   std::optional<std::string> allocates{};
+  // STN-272: the trusted functions whose PORK_NO_ALLOC the answer believes
+  // ("no allocation in f"), when it is "".
+  std::set<std::string> allocationAssumed{};
 
   GoldResult gold{};
   enum class Uniqueness { notRun, unsupported, unique, multiple, unknown };

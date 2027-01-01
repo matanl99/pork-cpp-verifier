@@ -153,7 +153,7 @@ LOANS = re.compile(r"//\s*loans:\s*(ok|rejected)(?::\s*(.+?))?\s*$")  # tests/ch
 # En rubrik har två blanksteg efter id:t; en brödtextrad som börjar med ett id
 # (radbrytning mitt i en mening) är ingen rubrik.
 RULE_ID = re.compile(r"^((?:STN|SLV|BRZ|DIA|GLD|SHD)-\d+)\s{2,}(\S.*)$")
-VIOLATION = re.compile(r"^(.*):(\d+):(\d+): error: (?:'(.+?)' (?:is marked pork::stone|does not meet PORK_DEPENDS)"
+VIOLATION = re.compile(r"^(.*):(\d+):(\d+): error: (?:'(.+?)' (?:is marked pork::stone|is marked PORK_NO_ALLOC|does not meet PORK_DEPENDS)"
                        r"|PORK_DEPENDS in .+ (?:is outside a function body|must come before all other statements))")
 
 
@@ -638,7 +638,7 @@ def run_case(pork, case, files, extra, prover):
             want = want_alloc.get(last_where)
             if want is None:
                 errors.append(f"no expect-allocates for: {line} (under {last_where})")
-            elif (want == "nothing") != (got == "nothing") or want not in got:
+            elif (want.split(" (assuming ")[0] == "nothing") != (got.split(" (assuming ")[0] == "nothing") or want not in got:
                 errors.append(f"expected allocates containing '{want}': {line} (under {last_where})")
             else:
                 seen_alloc.add(last_where)

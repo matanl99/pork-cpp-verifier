@@ -375,7 +375,10 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     const auto answers = allocationAnswers(*facts);
     for (auto& [usr, v] : verdict)
       if (v.isStone())
-        if (auto a = answers.find(usr); a != answers.end()) v.allocates = a->second;
+        if (auto a = answers.find(usr); a != answers.end()) {
+          v.allocates = a->second.first;
+          v.allocationAssumed = a->second.assumed;
+        }
   }
 
   int rc = ok;
@@ -423,7 +426,10 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
   for (const FunctionFacts* f : order) {
     const Verdict& v = verdict.at(f->usr);
     bool notBronze = v.bronze && !v.bronze->empty();  // BRZ-6
-    if ((f->required && !v.isStone()) || notBronze) {
+    // STN-272: PORK_NO_ALLOC on a function that is not Stone or that
+    // allocates; a trusted function's mark is believed.
+    bool allocates = f->noAlloc && v.kind != Verdict::Kind::trusted && (!v.allocates || !v.allocates->empty());
+    if ((f->required && !v.isStone()) || notBronze || allocates) {
       report.violation(*f, v);
       rc = requirementViolated;
     }

@@ -474,6 +474,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
     if (p.noAnswer) text += std::string(emoji(Mark::timeout)) + ' ';
     if (look.words()) text += p.word;
     text += !look.words() && p.rest.starts_with(": ") ? p.rest.substr(2) : p.rest;
+    if (allocation_ && v.allocates) text += "; allocates " + (v.allocates->empty() ? std::string("nothing") : *v.allocates);
     aiVerdict(f, v, reached, std::move(text));
   } else {
     out_ << leading(look, p.mark);
@@ -504,7 +505,15 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
       }
     }
     out_ << '\n';
-    if (allocation_ && v.allocates) out_ << "  allocates: " << (v.allocates->empty() ? "nothing" : *v.allocates) << '\n';
+    if (allocation_ && v.allocates) {  // STN-270
+      out_ << "  allocates: " << (v.allocates->empty() ? "nothing" : *v.allocates);
+      const char* sep = " (assuming ";
+      for (const std::string& a : v.allocationAssumed) {
+        out_ << sep << a;
+        sep = ", ";
+      }
+      out_ << (v.allocationAssumed.empty() ? "" : ")") << '\n';
+    }
     loanDetails(out_, f);
     if (!v.unchecked.empty()) {
       // SLV-150: what Silver did not check, beyond the model or at all.
@@ -565,7 +574,16 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
                                                                          : std::string("null")) +
                                          ", \"threads\": " + threadsJson(v, [&](const std::string& at) { return shownPaths(" " + at).substr(1); }))
            << ", \"no_answer\": " << (plain.unanswered ? "true" : "false");
-    if (allocation_ && v.allocates) *json_ << ", \"allocates\": " << jsonString(v.allocates->empty() ? "nothing" : *v.allocates);
+    if (allocation_ && v.allocates) {
+      *json_ << ", \"allocates\": " << jsonString(v.allocates->empty() ? "nothing" : *v.allocates)
+             << ", \"allocates_assuming\": [";
+      const char* sep = "";
+      for (const std::string& a : v.allocationAssumed) {
+        *json_ << sep << jsonString(a);
+        sep = ", ";
+      }
+      *json_ << "]";
+    }
     *json_ << ", \"assuming\": [";
     const char* sep = "";
     // Each text once, as the full form shows it; the kind from the text,
@@ -697,6 +715,12 @@ void TextReport::violation(const FunctionFacts& f, const Verdict& v) {
     where(err_, f.file, f.line, f.column);
     err_ << keyword(look, "error:") << "'" << f.name << "' does not meet PORK_DEPENDS: " << *v.bronze
          << '\n';
+  }
+  if (f.noAlloc && v.kind != Verdict::Kind::trusted && (!v.allocates || !v.allocates->empty())) {  // STN-272
+    err_ << leading(look, Mark::error);
+    where(err_, f.file, f.line, f.column);
+    err_ << keyword(look, "error:") << "'" << f.name << "' is marked PORK_NO_ALLOC but "
+         << (v.allocates ? "allocates: " + *v.allocates : std::string("is not Stone")) << '\n';
   }
   if (!f.required || v.isStone()) return;  // annars bara PORK_DEPENDS-kravet
   err_ << leading(look, Mark::error);

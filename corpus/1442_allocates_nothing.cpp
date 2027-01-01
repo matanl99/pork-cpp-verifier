@@ -201,19 +201,23 @@ int area_of(const Shape& s) {
 namespace {
 // A class with internal linkage: every override is in this unit.
 struct Inner {
+  // rules: STN-270
   // expect: stone
   // expect-allocates: nothing
   virtual ~Inner() = default;
+  // rules: STN-270
   // expect: stone
   // expect-allocates: nothing
   virtual int get() const { return 1; }
 };
 struct Quiet : Inner {
+  // rules: STN-270
   // expect: stone
   // expect-allocates: nothing
   int get() const override { return 2; }
 };
 struct Loud : Inner {
+  // rules: STN-270
   // expect: stone: assuming
   // expect-allocates: std::basic_string::basic_string at
   int get() const override {
@@ -271,7 +275,7 @@ int call_outside(int x) {
 // The mark on a trusted function is believed (STN-272).
 // rules: STN-272
 // expect: stone: assuming
-// expect-allocates: nothing
+// expect-allocates: nothing (assuming no allocation in outside_quiet)
 int call_outside_quiet(int x) {
   return outside_quiet(x);
 }
@@ -305,4 +309,39 @@ std::size_t with_default(const std::string& s = "default name") {
 // expect-allocates: std::basic_string::basic_string at
 std::size_t default_argument() {
   return with_default();
+}
+
+// --- PORK_NO_ALLOC (STN-272) ----------------------------------------------
+
+// A marked function that allocates nothing passes.
+// rules: STN-272
+// expect: stone: assuming
+// expect-allocates: nothing
+PORK_NO_ALLOC int marked_sum(const std::vector<int>& v) {
+  return sum(v);
+}
+
+// A believed mark on a trusted callee is named as an assumption.
+// rules: STN-272
+// expect: stone: assuming
+// expect-allocates: nothing (assuming no allocation in outside_quiet)
+PORK_NO_ALLOC int marked_quiet(int x) {
+  return outside_quiet(x);
+}
+
+// rules: STN-272
+// expect: stone: assuming
+// expect-allocates: std::vector::push_back at
+// expect-violation
+PORK_NO_ALLOC int marked_caller(std::vector<int>& v) {
+  return caller(v);
+}
+
+int calls_made = 0;
+
+// rules: STN-272
+// expect: not-stone
+// expect-violation
+PORK_NO_ALLOC int marked_not_stone() {
+  return ++calls_made;
 }

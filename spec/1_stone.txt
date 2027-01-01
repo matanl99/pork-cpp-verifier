@@ -8295,7 +8295,7 @@ and inline assembly (STN-13, unchanged).
 Planned (STN-270 to STN-272). Until then no verdict says whether a
 function allocates (docs/coverage.md, "Outside every level").
 
-STN-270  Allocates nothing
+STN-270  Allocates nothing  [test: Allocation.CalleeAnswerCounts, Allocation.FirstInSourceOrderFollowedIntoCallees, Allocation.RecursionThatAllocatesNothing, Allocation.CallWithoutFactsIsNotAnalysed, Allocation.ClosedDispatchFollowsEveryOverride]
 Each function with a verdict of Stone or above shall be told whether it
 or anything it calls, at any depth, may allocate dynamic storage. It may
 allocate when it reaches, by name and not by path:
@@ -8358,7 +8358,7 @@ not a call: `allocates: throw at file.cpp:9 (in parse)`. --verdicts-out
 gives `allocates`: `"nothing"`, the same text as the line, or absent without
 --allocation or for a function below Stone.
 
-STN-271  Standard library functions that allocate nothing
+STN-271  Standard library functions that allocate nothing  [test: StdAlloc.ParsesEveryKindOfLine, StdAlloc.RejectsWhatDoesNotParse, StdAlloc.BuiltInListParses]
 The file summaries/std-alloc.txt shall list the library functions known
 to allocate nothing; every other library function is taken to allocate.
 A line is `class C [section]` (no member, constructor or conversion of
