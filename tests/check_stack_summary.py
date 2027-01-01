@@ -143,6 +143,12 @@ pong_inner:
     ret
     end pop_rsp
 
+    # %rsp set from a rip-relative address (objdump adds a `# address` note).
+    fn rip_rsp
+    lea leaf(%rip), %rsp
+    ret
+    end rip_rsp
+
     fn xchg_rsp
     xchg %rdi, %rsp
     ret
@@ -158,6 +164,105 @@ from_table:
     ret
     .cfi_endproc
     .size from_table, .-from_table
+
+    # A computed jump: base + (index & 3) * 16, every target in the function.
+    fn computed
+    push %rbx
+    and $3, %edi
+    lea 1f(%rip), %rax
+    shl $4, %edi
+    add %rax, %rdi
+    jmp *%rdi
+    .p2align 4
+1:  pop %rbx
+    ret
+    .p2align 4
+    pop %rbx
+    ret
+    .p2align 4
+    pop %rbx
+    ret
+    .p2align 4
+    pop %rbx
+    ret
+    end computed
+
+    # The base taken above the mask, as glibc's memmove does.
+    fn base_first
+    lea 1f(%rip), %r9
+    and $1, %ecx
+    shl $4, %ecx
+    add %r9, %rcx
+    jmp *%rcx
+    .p2align 4
+1:  ret
+    .p2align 4
+    ret
+    end base_first
+
+    # The base register changed between the lea and the add.
+    fn base_changed
+    lea 1f(%rip), %r9
+    and $1, %ecx
+    mov %rdi, %r9
+    shl $4, %ecx
+    add %r9, %rcx
+    jmp *%rcx
+    .p2align 4
+1:  ret
+    .p2align 4
+    ret
+    end base_changed
+
+    # An instruction that writes registers it does not name, in the window.
+    fn implicit_write
+    and $1, %ecx
+    lea 1f(%rip), %r9
+    rep movsb
+    shl $4, %ecx
+    add %r9, %rcx
+    jmp *%rcx
+    .p2align 4
+1:  ret
+    .p2align 4
+    ret
+    end implicit_write
+
+    # The same, but the index is not masked.
+    fn unmasked
+    lea 1f(%rip), %rax
+    shl $4, %edi
+    add %rax, %rdi
+    jmp *%rdi
+    .p2align 4
+1:  ret
+    end unmasked
+
+    # The same, but a jump enters between the mask and the jump.
+    fn entered
+    test %rsi, %rsi
+    jne 2f
+    and $1, %edi
+2:  lea 1f(%rip), %rax
+    shl $4, %edi
+    add %rax, %rdi
+    jmp *%rdi
+    .p2align 4
+1:  ret
+    .p2align 4
+    ret
+    end entered
+
+    # A target past the function's end.
+    fn outside
+    and $7, %edi
+    lea 1f(%rip), %rax
+    shl $4, %edi
+    add %rax, %rdi
+    jmp *%rdi
+    .p2align 4
+1:  ret
+    end outside
 
     .section .data.rel.ro,"aw"
 table:
@@ -219,7 +324,15 @@ EXPECT = {
     "foreign_rbp": None,
     "pop_rsp": None,
     "xchg_rsp": None,
+    "rip_rsp": None,
     "from_table": None,
+    "computed": 8 + 128,
+    "unmasked": None,
+    "base_first": 128,
+    "base_changed": None,
+    "implicit_write": None,
+    "entered": None,
+    "outside": None,
 }
 VERSIONED_EXPECT = {"thing": 64 + 128, "calls_thing": 8 + 64 + 128}
 REASONS = {
@@ -230,7 +343,13 @@ REASONS = {
     "foreign_rbp": "not this function's frame pointer",
     "pop_rsp": "pop %rsp",
     "xchg_rsp": "xchg",
+    "rip_rsp": "%rsp written by 'lea",
     "from_table": "address of data",
+    "unmasked": "not base + bounded index",
+    "base_changed": "the base of the jump",
+    "implicit_write": "may change at",
+    "entered": "enters the index computation",
+    "outside": "no instruction of the function",
 }
 
 

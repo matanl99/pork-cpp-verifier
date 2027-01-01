@@ -19,8 +19,15 @@ the resolver takes (lea), or loads from the GOT. A jump into the middle of
 another function (code that hand-written routines share) counts that whole
 function.
 
+A computed jump `jmp *%R` is followed when straight-line code above it,
+which no jump enters, builds R as a base taken with `lea X(%rip)` plus an
+index bounded by `and $m` and shifted by a constant, using only
+instructions that write nothing but their last operand: every target
+base + k << s, k = 0..m, shall be an instruction of the function, and is
+treated as a jump inside it.
+
 A bound is unknown when the walk reaches an indirect call or jump other
-than through the GOT, a function it cannot find, recursion (also on a path
+than through the GOT or such a computed jump, a function it cannot find, recursion (also on a path
 that only ends the program, such as glibc's fatal error message), an IFUNC resolver that calls or jumps out, a
 write of %rsp other than push, pop, leave and constant adjustments, or a
 push or decrease of %rsp that a backward jump can repeat (a loop). The
@@ -47,15 +54,45 @@ DEFAULT_NAMES = [
     "malloc", "free", "memcpy", "memmove", "memset", "memcmp", "strlen",
 ]
 DEFAULT_INSERTED = ["memcpy", "memmove", "memset", "__stack_chk_fail"]
+# The names of each general-purpose register at every width.
+ALIASES = {}
+for r in ("ax", "bx", "cx", "dx"):
+    ALIASES["r" + r] = {"%r" + r, "%e" + r, "%" + r, "%" + r[0] + "l", "%" + r[0] + "h"}
+for r in ("si", "di", "bp", "sp"):
+    ALIASES["r" + r] = {"%r" + r, "%e" + r, "%" + r, "%" + r + "l"}
+for n in range(8, 16):
+    ALIASES[f"r{n}"] = {f"%r{n}", f"%r{n}d", f"%r{n}w", f"%r{n}b"}
+# Instructions that write only their last operand (and flags): the ones a
+# computed jump's index may pass unchanged, when that operand is another
+# register or memory. Anything else in the window makes the jump unknown.
+PLAIN = ("mov", "movz", "movs", "movup", "movap", "movdq", "movq", "movd", "movl", "vmov", "lea",
+         "and", "or", "xor", "add", "sub", "shl", "sal", "shr", "sar", "cmp", "test", "nop",
+         "prefetch", "pxor", "por", "pand", "vpxor", "vpor", "vpand")
+
 # Data an IFUNC resolver may read without it being an implementation:
 # glibc's CPU feature record.
 RESOLVER_DATA = ("_rtld_global_ro",)
-PREFIXES = ("notrack", "bnd", "rep", "repz", "repnz", "repe", "repne", "lock", "data16", "cs", "ds")
+PREFIXES = ("notrack", "bnd", "lock", "data16", "cs", "ds")
+# A repeat prefix stays on the mnemonic (`rep-movsb`): it changes what the
+# instruction writes.
+REPEATS = ("rep", "repz", "repnz", "repe", "repne")
 DEFAULT_LIBS = ("libstdc++.so.6", "libc.so.6", "libgcc_s.so.1", "libm.so.6")
 
 
 def run(*cmd, check=True):
     return subprocess.run(cmd, check=check, capture_output=True, text=True).stdout
+
+
+def plain(op):
+    """op writes only its last operand and the flags (not a string, exchange or
+    repeated instruction, which write registers they do not name)."""
+    return op.startswith(PLAIN) and not op.startswith(("cmpxchg", "xadd")) and \
+        not re.match(r"(movs|stos|lods|scas|cmps|ins|outs)[bwlq]?$", op)
+
+
+def operands(args):
+    """The operands of an instruction, without objdump's `# address <symbol>` note."""
+    return args.split("#", 1)[0].strip()
 
 
 def signed(value):
@@ -133,6 +170,14 @@ class Library:
             i -= 1
         return None
 
+    def branch_targets(self):
+        """Every direct jump and call target in the library's code."""
+        if not hasattr(self, "targets"):
+            out = run("objdump", "-d", "--no-show-raw-insn", "-M", "att", "--wide", self.path)
+            self.targets = {int(m.group(1), 16) for m in
+                            re.finditer(r"\t(?:\w+ )*(?:j\w+|call\w*)\s+([0-9a-f]+) <", out)}
+        return self.targets
+
     def name(self, addr):
         return self.functions.get(addr, f"{self.short}+{addr:#x}")
 
@@ -150,6 +195,11 @@ class Library:
             if not m:
                 continue
             words = m.group(2).split(None, 1)
+            while words and words[0] in REPEATS and len(words) > 1:
+                inner = words[1].split(None, 1)
+                # `repz ret` and the like: the prefix does nothing there.
+                keep = not inner[0].startswith(("ret", "j", "call"))
+                words = [(words[0] + "-" if keep else "") + inner[0]] + inner[1:]
             while words and words[0] in PREFIXES:
                 words = words[1].split(None, 1) if len(words) > 1 else []
             if words:
@@ -250,6 +300,75 @@ class Walker:
             raise Unknown(f"no implementation found for the IFUNC resolver {lib.name(resolver)}")
         return found
 
+    @staticmethod
+    def written(ins):
+        """The last operand when it is a register, else None."""
+        last = ins[2].split("#", 1)[0].rsplit(",", 1)[-1].strip()
+        return last if last.startswith("%") else None
+
+    def computed_targets(self, lib, code, i, start, end):
+        """The targets of `jmp *%R` at code[i]: R = base + (index << s), with
+        base taken by `lea X(%rip)`, the index bounded by `and $m` (0..m), in
+        straight-line code above the jump that writes R and the registers
+        it is built from only by those instructions. Every target shall be an
+        instruction of this function. Else unknown."""
+        at, op, args = code[i]
+        m = re.match(r"\*(%\w+)$", args)
+        reg = next((k for k, v in ALIASES.items() if m and m.group(1) in v), None)
+        if reg is None:
+            raise Unknown(f"indirect {op} at {lib.short}+{at:#x}")
+        base = scale = mask = None
+        base_reg = None
+        j = i - 1
+        while j >= 0:
+            if mask is not None and (base is not None or base_reg is None):
+                break  # the index is bounded and the base known: the window starts here
+            a2, o2, args2 = code[j]
+            dest = self.written(code[j])
+            touches = {r for r, v in ALIASES.items() if dest in v}
+            if o2.startswith("j"):
+                j -= 1
+                continue  # a branch out: the fall-through is straight-line
+            if not plain(o2):
+                # It may write registers it does not name (mul, rep, syscall, ...).
+                raise Unknown(f"the index of the jump at {lib.short}+{at:#x} may change at "
+                              f"{lib.short}+{a2:#x} ('{o2} {args2}')")
+            if base_reg is not None and base_reg in touches and base is None:
+                mm = re.match(r"lea\s*$", o2) and re.match(r"-?0x[0-9a-f]+\(%rip\),%\w+\s+#\s*([0-9a-f]+)", args2)
+                if not mm:
+                    raise Unknown(f"the base of the jump at {lib.short}+{at:#x} is set by '{o2} {args2}'")
+                base = int(mm.group(1), 16)
+            elif reg in touches and mask is None:
+                src = args2.rsplit(",", 1)[0].strip()
+                if o2.startswith("add") and base_reg is None and src.startswith("%") and scale is None and mask is None:
+                    base_reg = next((k for k, v in ALIASES.items() if src in v), None)
+                    if base_reg is None or base_reg == reg:
+                        raise Unknown(f"the jump at {lib.short}+{at:#x} adds '{src}'")
+                elif o2.startswith(("shl", "sal")) and scale is None and mask is None and src.startswith("$"):
+                    scale = 1 << int(src[1:], 0)
+                elif o2.startswith("and") and mask is None and src.startswith("$"):
+                    mask = signed(int(src[1:], 0))
+                    if mask < 0 or not dest.startswith(("%e", "%r")) or dest.endswith(("w", "b")):
+                        raise Unknown(f"the index mask at {lib.short}+{a2:#x} does not bound the register")
+                    if base is not None or base_reg is None:
+                        break
+                    j -= 1
+                    continue
+                else:
+                    raise Unknown(f"the index of the jump at {lib.short}+{at:#x} is set by '{o2} {args2}'")
+            j -= 1
+        if base is None or mask is None:
+            raise Unknown(f"indirect {op} at {lib.short}+{at:#x} is not base + bounded index")
+        if mask > 4096:
+            raise Unknown(f"the index of the jump at {lib.short}+{at:#x} has {mask + 1} values")
+        starts = {c[0] for c in code}
+        targets = [base + k * (scale or 1) for k in range(mask + 1)]
+        for t in targets:
+            if not (start <= t < end) or t not in starts:
+                raise Unknown(f"the jump at {lib.short}+{at:#x} can reach {t:#x}, which is no instruction "
+                              "of the function")
+        return targets, code[j][0] if j >= 0 else start
+
     def bound(self, lib, addr, jump=False):
         key = (lib.path, addr)
         if key in self.memo:
@@ -275,6 +394,24 @@ class Walker:
             start, end = addr, addr + lib.size_at[addr]
             frame, growth, below = 0, [], Z
             frame_pointer = self.frame_pointer(code)
+            # Computed jumps: their targets, and the windows of straight-line
+            # code their index needs, which no jump may enter.
+            computed, windows, entries = {}, [], set()
+            for i, ins in enumerate(code):
+                if ins[1].startswith("j") and re.match(r"\*%\w+$", ins[2]):
+                    targets, first = self.computed_targets(lib, code, i, start, end)
+                    computed[ins[0]] = targets
+                    windows.append((first, ins[0]))
+                    entries.update(targets)
+                elif ins[1].startswith("j"):
+                    m = re.match(r"([0-9a-f]+)\s", ins[2] + " ")
+                    if m and not ins[2].startswith("*"):
+                        entries.add(int(m.group(1), 16))
+            if windows:
+                entries |= lib.branch_targets()
+            for first, last in windows:
+                if any(first < e <= last for e in entries):
+                    raise Unknown(f"{name}: a jump enters the index computation before {lib.short}+{last:#x}")
             for ins in code:
                 at, op, args = ins
                 restore = self.rbp_restore(ins)
@@ -287,6 +424,9 @@ class Walker:
                     growth.append(at)
                 if op.startswith("call"):
                     below = max(below, R + self.bound_of(self.target(lib, ins, start, end)))
+                elif at in computed:
+                    if any(t <= at and any(t <= g <= at for g in growth) for t in computed[at]):
+                        raise Unknown(f"{name}: the stack grows in a loop, at {lib.short}+{at:#x}")
                 elif op.startswith("j"):
                     where = self.target(lib, ins, start, end)
                     if where is not None:
@@ -308,6 +448,7 @@ class Walker:
     def writes(ins, reg):
         """Whether an instruction may write reg other than by push, pop, call, ret."""
         at, op, args = ins
+        args = operands(args)
         if op.startswith(("cmp", "test", "bt", "push", "call", "ret")) or op.startswith("j"):
             return False
         if op.startswith("xchg") and reg in args.split(","):
@@ -318,6 +459,7 @@ class Walker:
     def rbp_restore(ins):
         """k for an instruction that sets %rsp to %rbp - k (leave: 0), or None."""
         at, op, args = ins
+        args = operands(args)
         if op.startswith("leave") or (op.startswith("mov") and args == "%rbp,%rsp"):
             return 0
         m = re.match(r"(-0x[0-9a-f]+)\(%rbp\),%rsp$", args)
@@ -330,6 +472,7 @@ class Walker:
         sets = 0
         for ins in code:
             at, op, args = ins
+            args = operands(args)
             if op.startswith("mov") and args == "%rsp,%rbp":
                 sets += 1
             elif op.startswith("pop") and args == "%rbp" or op.startswith("leave"):
@@ -342,6 +485,7 @@ class Walker:
     def growth(lib, ins):
         """The bytes an instruction takes from the stack (0 if none, or if it frees)."""
         at, op, args = ins
+        args = operands(args)
         if op.startswith("push"):
             return 8
         if op.startswith("pop") and args == "%rsp":
