@@ -1,5 +1,6 @@
 #include "StackGraph.hpp"
 
+#include "LibraryOrigin.hpp"
 #include "LocalCheck.hpp"
 #include "PorkHeader.hpp"
 
@@ -99,7 +100,7 @@ bool contractCall(const FunctionDecl& fd) {
 }
 
 bool threadClass(const CXXRecordDecl* rd) {
-  if (rd == nullptr || !rd->isInStdNamespace() || rd->getIdentifier() == nullptr) return false;
+  if (rd == nullptr || !library::inStdNamespace(*rd) || rd->getIdentifier() == nullptr) return false;
   return rd->getName() == "thread" || rd->getName() == "jthread";
 }
 
@@ -122,9 +123,9 @@ const FunctionDecl* threadEntry(const Expr* e) {
 // std::shared_future: a deferred task may run on the calling stack.
 bool deferredCall(const FunctionDecl& fd) {
   if (fd.getIdentifier() == nullptr) return false;
-  if (!isa<CXXMethodDecl>(fd)) return fd.isInStdNamespace() && fd.getName() == "async";
+  if (!isa<CXXMethodDecl>(fd)) return library::inStdNamespace(fd) && fd.getName() == "async";
   const CXXRecordDecl* rd = cast<CXXMethodDecl>(fd).getParent();
-  if (!rd->isInStdNamespace() || rd->getIdentifier() == nullptr ||
+  if (!library::inStdNamespace(*rd) || rd->getIdentifier() == nullptr ||
       (rd->getName() != "future" && rd->getName() != "shared_future"))
     return false;
   return fd.getName() == "get" || fd.getName() == "wait";
@@ -169,11 +170,11 @@ class Calls : public DynamicRecursiveASTVisitor {
     // `__atomic_always_lock_free`) is emitted in place too, or as a call the
     // compiler inserts (libatomic for a large object): `inserted`.
     if (unsigned id = callee != nullptr ? callee->getBuiltinID() : 0;
-        id != 0 && !callee->isInStdNamespace() && !ctx_.BuiltinInfo.isLibFunction(id) &&
+        id != 0 && !library::inStdNamespace(*callee) && !ctx_.BuiltinInfo.isLibFunction(id) &&
         !ctx_.BuiltinInfo.isPredefinedLibFunction(id))
       return true;
     // Casts clang always emits in place, as builtins of std ([utility]).
-    if (callee != nullptr && callee->getBuiltinID() != 0 && callee->isInStdNamespace() &&
+    if (callee != nullptr && callee->getBuiltinID() != 0 && library::inStdNamespace(*callee) &&
         (callee->getName() == "move" || callee->getName() == "forward" || callee->getName() == "move_if_noexcept" ||
          callee->getName() == "as_const" || callee->getName() == "addressof" || callee->getName() == "forward_like" ||
          callee->getName() == "__addressof"))
@@ -189,7 +190,8 @@ class Calls : public DynamicRecursiveASTVisitor {
       if (md != nullptr && md->getIdentifier() != nullptr && md->getName() == "emplace_back" && e->getNumArgs() > 0 &&
           !graph_.inSystemHeader(e->getBeginLoc()))
         if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(md->getParent());
-            spec != nullptr && spec->isInStdNamespace() && spec->getName() == "vector" && spec->getTemplateArgs().size() > 0 &&
+            spec != nullptr && library::inStdNamespace(*spec) && spec->getName() == "vector" &&
+            spec->getTemplateArgs().size() > 0 &&
             threadClass(spec->getTemplateArgs()[0].getAsType()->getAsCXXRecordDecl()))
           graph_.thread(node_, threadEntry(e->getArg(0)), e->getBeginLoc());
       if (md != nullptr && md->isVirtual() && md->getDevirtualizedMethod(m->getImplicitObjectArgument(), false) == nullptr)

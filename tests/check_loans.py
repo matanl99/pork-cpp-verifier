@@ -69,9 +69,9 @@ def main():
         for a in extra_args(files):  # Silver-flaggor (och deras värden) behövs inte här
             if skip:
                 skip = False
-            elif a == "--vector-bound":
+            elif a in ("--vector-bound", "--stack-limit", "--thread-stack"):
                 skip = True
-            elif a not in PROVING and not a.startswith(("--silver", "--vector-bound")):
+            elif a not in PROVING and not a.startswith(("--silver", "--vector-bound", "--stack-limit", "--thread-stack")):
                 extra.append(a)
         std = std_flag(files)
         runs.append((case, files, [pork, "--loans=report", *extra, *trust_file(case), *summaries_file(case),

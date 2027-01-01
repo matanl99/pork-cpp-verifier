@@ -1,5 +1,6 @@
 // STN-267: a `const C&` parameter of a non-member function, where only bad
-// fields (a union, a mutable field) keep C from being an object type, is
+// fields (a union with a pointer member, STN-268, or a mutable field) keep C
+// from being an object type, is
 // allowed when the function does not touch a bad field, does not use the
 // object as a whole (a member access, or passing it on to such a parameter
 // of a non-member function, by name or as an infix operator, is not a whole
@@ -14,7 +15,7 @@ struct Packet {
   int len;
   union {
     int i;
-    float f;
+    int* p;
   } payload;
   // rules: STN-179
   // expect: stone
