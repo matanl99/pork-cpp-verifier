@@ -187,9 +187,15 @@ std::optional<std::expected<Translator::Scan, std::string>> Translator::scan(con
     // std::array is a pointer): count and count_if, which give a number, and
     // all_of, any_of and none_of, which give a bool. Not the find
     // algorithms, whose result is a position.
-    if (out.algo == "count" || out.algo == "count_if" || out.algo == "all_of" || out.algo == "any_of" ||
-        out.algo == "none_of")
-      if (auto pr = positionRange(n, c.getArg(a0), c.getArg(a0 + 1), false)) {
+    const bool test = out.algo == "all_of" || out.algo == "any_of" || out.algo == "none_of";
+    if (out.algo == "count" || out.algo == "count_if" || test) {
+      const Expr* first = c.getArg(a0);
+      const Expr* last = c.getArg(a0 + 1);
+      auto pr = positionRange(n, first, last, false);
+      // SLV-48: the same whole span as in the ranges iterator overload.
+      if (!pr && test)
+        if (const Expr* span = wholeSpan(first, last)) pr = spanRange(n, span, true, true);
+      if (pr) {
         if (!*pr) return std::unexpected(pr->error());
         const AlgoRange& r = **pr;
         out.container = nullptr;
@@ -201,14 +207,15 @@ std::optional<std::expected<Translator::Scan, std::string>> Translator::scan(con
         out.pre = "__CPROVER_assert(pork_fs <= pork_fe && pork_fe <= " + out.size + ", " +
                   quoted("precondition of '" + n + "': [first, last) is a valid range") + "); ";
       }
+    }
     if (out.element.isNull()) {
-    auto p = iterPair(c.getArg(a0), c.getArg(a0 + 1));
-    if (!p) return std::unexpected(n + ": " + p.error());
-    out.container = p->first.container;
-    out.start = p->first.index;
-    out.end = p->second.index;
-    out.pre = "__CPROVER_assert(pork_fs <= pork_fe, " +
-              quoted("precondition of '" + n + "': [first, last) is a valid range") + "); ";
+      auto p = iterPair(c.getArg(a0), c.getArg(a0 + 1));
+      if (!p) return std::unexpected(n + ": " + p.error());
+      out.container = p->first.container;
+      out.start = p->first.index;
+      out.end = p->second.index;
+      out.pre = "__CPROVER_assert(pork_fs <= pork_fe, " +
+                quoted("precondition of '" + n + "': [first, last) is a valid range") + "); ";
     }
   }
   QualType et = out.element;

@@ -459,7 +459,9 @@ including arrays and spans for counts and tests. The same applies to
 `none_of`, `count` and `count_if`. `all_of`, `any_of`, `none_of`, `count`
 and `count_if` also run over positions in a std::array or an owned array
 (STN-191), to the first element that decides the answer or to last, up to
-the array's true size (SLV-130). The predicate of `find_if`, `find_if_not`,
+the array's true size (SLV-130). std::all_of, std::any_of and std::none_of
+also take `s.begin(), s.end()` on the same std::span variable (fixed or
+dynamic extent), using all its elements. The predicate of `find_if`, `find_if_not`,
 `any_of`, `all_of` and `none_of` is applied "at most last - first" times
 ([alg.find], [alg.all.of], [alg.any.of], [alg.none.of]): after that element
 it may be applied again, any number of times up to last - first in all,
