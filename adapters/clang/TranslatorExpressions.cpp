@@ -453,6 +453,7 @@ Text Translator::unmarkedExpr(const Expr* e) {
     TRY(x, expr(p->getSubExpr()));
     return "(" + x + ")";
   }
+  if (std::optional<Text> v = simdExpr(e)) return *v;  // SLV-255
   // SLV-242: an allocation or release Stone accepted for a local owner.
   if (const auto* n = dyn_cast<CXXNewExpr>(e); n && localOwned(n)) return localNew(*n);
   if (const auto* d = dyn_cast<CXXDeleteExpr>(e); d && localOwned(d)) return localDelete(*d);

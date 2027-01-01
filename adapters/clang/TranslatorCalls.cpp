@@ -1,6 +1,7 @@
 // The translation to C: members, unary operators, bytes, calls, construction, initialization.
 #include "StdOutput.hpp"
 #include "Translator.hpp"
+#include "Intrinsics.hpp"
 #include "PureExchange.hpp"
 #include "FunctionPointer.hpp"
 #include "Lookup.hpp"
@@ -1278,6 +1279,11 @@ std::optional<Text> Translator::stdLibraryCall(const CallExpr& c, const Function
 
 Text Translator::call(const CallExpr& c) {
   if (calleeExit(c.getDirectCallee())) return fail("exceptional call outside a supported statement");
+  // SLV-255: an x86 intrinsic is translated from its header body in a
+  // later step; until then it is named.
+  if (intrinsicCall(c, ctx_))
+    return fail(std::string(c.getDirectCallee()->getBuiltinID() != 0 ? "the x86 builtin '" : "the intrinsic '") +
+                c.getDirectCallee()->getNameAsString() + "' (not translated yet)");
   if (auto r = callForm(c)) return *r;
   if (auto r = gcdLcmCall(c)) return *r;
   if (auto r = assignmentCall(c)) return *r;

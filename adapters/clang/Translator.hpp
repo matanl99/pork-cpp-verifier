@@ -359,6 +359,17 @@ class Translator {
   void buildSatisfiable(const RunState& s, const TranslationHarness& frame);
   std::optional<std::string> variableArrayPointerUse();  // STN-254
   Text cType(QualType t);
+  // SLV-255 (TranslatorSimd.cpp): vector values as structs of lanes.
+  Text simdType(const VectorType& v);
+  std::optional<Text> simdExpr(const Expr* e);
+  void simdWrap64();
+  Text simdWrap(BinaryOperatorKind op, QualType et, const std::string& a, const std::string& b);
+  Text simdLane(BinaryOperatorKind op, QualType et, QualType rt, const std::string& a, const std::string& b,
+                std::string& checks);
+  Text simdBinary(BinaryOperatorKind op, QualType lt, QualType bt, QualType rt, const std::string& a,
+                  const std::string& b);
+  template <typename F>
+  Text simdMap(const VectorType& from, const VectorType& to, const std::string& x, F f);
   const ConstantArrayType* ownedArray(QualType t) const;
   std::pair<std::string, std::string> revLength(const Expr* container, const std::string& o) const;
   Text checkedIndex(const Expr* idx, const llvm::APInt& size, const std::string& message, const std::string& thrown = "");

@@ -5549,11 +5549,11 @@ after `union U y = x;` (the copy carries b active with one byte written,
 == Vectors ==
 
 SLV-255  Vector values and intrinsics
-Planned. Until it is implemented, a function with a vector value is `not
-silver (not supported yet): Silver does not handle vector values (4 lanes
-of int) yet`. Silver shall translate the vector values of STN-269 to C vectors
-with the semantics clang gives them, and check each lane as a scalar of
-its type where clang's semantics leave a runtime error:
+Silver shall translate the vector values of STN-269 with the semantics
+clang gives them, as a C struct of lanes whose operations are written
+lane by lane where they stand (so each check is on the operation's line),
+and check each lane as a scalar of its type where clang's semantics leave
+a runtime error:
 (a) integer operations wrap: `+`, `-`, `*` and unary `-` on integer lanes,
 and conversions from an integer lane to another integer type
 (`__builtin_convertvector` of int to short truncates), since clang defines
@@ -5574,7 +5574,13 @@ value that does not fit is a finding;
 as a bit_cast between scalars does; it is not a conversion, and the float
 rules apply to lanes read as floats afterwards, which may be NaN or
 infinite.
-An intrinsic is translated from its header body. Vector expressions and
+The conditional operator on a mask selects lane by lane as clang does: for
+a `vector_size` mask where the lane is not 0, for an `ext_vector_type`
+mask where its high bit is set (also for unsigned lanes, so a lane of 1
+selects the second operand).
+Planned (a later step): an intrinsic is translated from its header body;
+until then a call of one is `not silver (not supported yet): Silver does
+not handle the intrinsic '_mm_add_epi32' yet`. Vector expressions and
 casts in the body are translated as above (`_mm_add_epi32` and
 `_mm_cmpeq_epi8` are plain vector operations in clang's headers). A builtin
 the body calls (`__builtin_ia32_*`) shall be translated only when Pork has
@@ -5589,9 +5595,10 @@ are not Silver. Each model a proof actually uses is an assumption of the
 verdict (`assuming the model of __builtin_ia32_pmovmskb128`), as std
 contracts are; an intrinsic translated from vector expressions alone
 carries no assumption.
-cbmc proves vector programs. With --silver-prover=esbmc, a program with a
-vector is `not silver (not supported yet)` until ESBMC's vector arithmetic
-is checked (a false overflow finding was seen on 8.6.0).
+cbmc and ESBMC prove vector programs: the translation has no C vector
+types (ESBMC 8.6.0 gave a false overflow finding on those), only structs
+of lanes. Their wording of a finding may differ (ESBMC reports an index
+out of range as an array bound).
 Gold and Diamond are outside this step: a function whose compared inputs
 or outputs include a vector is declined as DIA-4 says for unsupported
 outputs.

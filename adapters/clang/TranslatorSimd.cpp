@@ -1,0 +1,281 @@
+// SLV-255: the vector values of STN-269. A vector is a C struct of lanes,
+// and each operation is written lane by lane where it stands, so the
+// checks of the provers and of Pork are on its line. Integer lanes wrap as
+// clang defines them; division, shifts, conversions and element indices
+// are checked per lane.
+#include "Translator.hpp"
+#include "VectorTypes.hpp"
+
+using namespace clang;
+
+namespace pork::ctranslate {
+
+namespace {
+
+std::string lane(const std::string& v, unsigned k) { return v + ".l[" + std::to_string(k) + "]"; }
+
+}  // namespace
+
+Text Translator::simdType(const VectorType& v) {
+  TRY(et, cType(v.getElementType()));
+  std::string n = std::to_string(v.getNumElements());
+  std::string name = "struct pork_simd" + n + "_" + mangled(et);
+  if (types_.insert(name).second) out_.decls.emplace_back(name, name + " {\n  " + et + " l[" + n + "];\n};\n");
+  return name;
+}
+
+// The 64-bit wrapping operations, written so that no operation of their
+// own overflows (--silver-strict checks unsigned arithmetic too).
+void Translator::simdWrap64() {
+  out_.decls.emplace_back(
+      "fn:pork_wrap64",
+      "static unsigned long long pork_wrap_add64(unsigned long long a, unsigned long long b)\n{\n"
+      "  return b <= 18446744073709551615ull - a ? a + b : b - (18446744073709551615ull - a) - 1ull;\n}\n"
+      "static unsigned long long pork_wrap_sub64(unsigned long long a, unsigned long long b)\n{\n"
+      "  return a >= b ? a - b : 18446744073709551615ull - (b - a) + 1ull;\n}\n"
+      "static unsigned long long pork_wrap_mul64(unsigned long long a, unsigned long long b)\n{\n"
+      "  unsigned long long al = a & 0xffffffffull, ah = a >> 32, bl = b & 0xffffffffull, bh = b >> 32;\n"
+      "  unsigned long long cross = ((al * bh) & 0xffffffffull) + ((ah * bl) & 0xffffffffull);\n"
+      "  return pork_wrap_add64(al * bl, (cross & 0xffffffffull) << 32);\n}\n");
+}
+
+// a OP b for one integer lane of type et, modulo 2^width (SLV-255 (a)).
+Text Translator::simdWrap(BinaryOperatorKind op, QualType et, const std::string& a, const std::string& b) {
+  TRY(t, cType(et));
+  TRY(u, cType(ctx_.getCorrespondingUnsignedType(et)));
+  unsigned w = ctx_.getIntWidth(et);
+  std::string ua = "(unsigned long long)(" + u + ")(" + a + ")", ub = "(unsigned long long)(" + u + ")(" + b + ")";
+  std::string r;
+  if (w <= 32) {
+    if (op == BO_Add) r = ua + " + " + ub;
+    else if (op == BO_Sub) r = ua + " + ((1ull << " + std::to_string(w) + ") - " + ub + ")";
+    else r = ua + " * " + ub;
+  } else if (w == 64) {
+    simdWrap64();
+    r = std::string(op == BO_Add ? "pork_wrap_add64(" : op == BO_Sub ? "pork_wrap_sub64(" : "pork_wrap_mul64(") + ua +
+        ", " + ub + ")";
+  } else {
+    return fail("vector lanes of " + std::to_string(w) + " bits (not translated yet)");
+  }
+  return "(" + t + ")(" + u + ")(" + r + ")";
+}
+
+// One lane of a binary operation, with its checks as statements in `checks`.
+Text Translator::simdLane(BinaryOperatorKind op, QualType et, QualType rt, const std::string& a, const std::string& b,
+                          std::string& checks) {
+  TRY(t, cType(et));
+  bool integer = et->isIntegerType();
+  switch (op) {
+    case BO_Add: case BO_Sub: case BO_Mul:
+      if (integer) return simdWrap(op, et, a, b);
+      return "(" + a + (op == BO_Add ? " + " : op == BO_Sub ? " - " : " * ") + b + ")";
+    case BO_Div: case BO_Rem: {
+      // (b) The provers check a lane that is 0. The minimum divided by -1
+      // is checked here: below int's width the operands are promoted and
+      // the quotient fits, but the lane's own division is undefined.
+      if (integer && et->isSignedIntegerType()) {
+        llvm::APSInt min = llvm::APSInt::getMinValue(ctx_.getIntWidth(et), false);
+        checks += "__CPROVER_assert(!((" + a + ") == (" + t + ")(" + llvm::toString(min, 10) + "LL) && (" + b +
+                  ") == -1), " + quoted("arithmetic overflow on signed division in a vector lane") + "); ";
+      }
+      return "(" + t + ")(" + a + (op == BO_Div ? " / " : " % ") + b + ")";
+    }
+    case BO_Shl: case BO_Shr: {
+      // (c) a count below 0 or not below the lane's width.
+      unsigned w = ctx_.getIntWidth(et);
+      checks += "__CPROVER_assert((" + b + ") >= 0 && (" + b + ") < " + std::to_string(w) + ", " +
+                quoted("shift count out of range in lane") + "); ";
+      if (op == BO_Shr) return "(" + t + ")((" + a + ") >> (" + b + "))";
+      TRY(u, cType(ctx_.getCorrespondingUnsignedType(et)));
+      // The bits that stay, shifted: nothing is shifted out.
+      std::string umax = llvm::toString(llvm::APInt::getMaxValue(w), 10, false) + "ull";
+      return "(" + t + ")(" + u + ")(((unsigned long long)(" + u + ")(" + a + ") & (" + umax + " >> (" + b +
+             "))) << (" + b + "))";
+    }
+    case BO_And: case BO_Or: case BO_Xor:
+      return "(" + t + ")((" + a + ")" + (op == BO_And ? " & " : op == BO_Or ? " | " : " ^ ") + "(" + b + "))";
+    case BO_LT: case BO_GT: case BO_LE: case BO_GE: case BO_EQ: case BO_NE: {
+      TRY(r, cType(rt));
+      std::string o = BinaryOperator::getOpcodeStr(op).str();
+      return "((" + a + ") " + o + " (" + b + ") ? (" + r + ")-1 : (" + r + ")0)";
+    }
+    default:
+      return fail(std::string("the vector operator ") + BinaryOperator::getOpcodeStr(op).str() + " (not translated yet)");
+  }
+}
+
+// Lanes of a binary operation: ({ V pa = A; V pb = B; R pr; checks; pr.l[k] = ...; pr; }).
+Text Translator::simdBinary(BinaryOperatorKind op, QualType lt, QualType bt, QualType rt, const std::string& a,
+                            const std::string& b) {
+  const VectorType* lv = pork::vectorType(lt);
+  const VectorType* bv = pork::vectorType(bt);
+  const VectorType* rv = pork::vectorType(rt);
+  if (bv == nullptr) return fail("a vector operator with a scalar operand (not translated yet)");
+  TRY(lty, simdType(*lv));
+  TRY(bty, simdType(*bv));
+  TRY(rty, simdType(*rv));
+  std::string id = std::to_string(++loops_);
+  std::string pa = "pork_va" + id, pb = "pork_vb" + id, pr = "pork_vr" + id;
+  std::string checks, lanes;
+  for (unsigned k = 0; k < rv->getNumElements(); ++k) {
+    TRY(x, simdLane(op, lv->getElementType(), rv->getElementType(), lane(pa, k), lane(pb, k), checks));
+    lanes += lane(pr, k) + " = " + x + "; ";
+  }
+  return "({ " + lty + " " + pa + " = " + a + "; " + bty + " " + pb + " = " + b + "; " + rty + " " + pr + "; " +
+         checks + lanes + pr + "; })";
+}
+
+// ({ V px = X; R pr; pr.l[k] = f(px.l[k]); pr; }) for a lane-wise map.
+template <typename F>
+Text Translator::simdMap(const VectorType& from, const VectorType& to, const std::string& x, F f) {
+  TRY(fty, simdType(from));
+  TRY(tty, simdType(to));
+  std::string id = std::to_string(++loops_);
+  std::string px = "pork_vx" + id, pr = "pork_vr" + id;
+  std::string lanes;
+  for (unsigned k = 0; k < to.getNumElements(); ++k) {
+    TRY(y, f(lane(px, k)));
+    lanes += lane(pr, k) + " = " + y + "; ";
+  }
+  return "({ " + fty + " " + px + " = " + x + "; " + tty + " " + pr + "; " + lanes + pr + "; })";
+}
+
+std::optional<Text> Translator::simdExpr(const Expr* e) {
+  if (e == nullptr) return std::nullopt;
+  // (f) an element, read or written: the index is checked.
+  if (const auto* a = dyn_cast<ArraySubscriptExpr>(e)) {
+    const VectorType* v = pork::vectorType(a->getBase()->getType());
+    if (v == nullptr) return std::nullopt;
+    TRY(base, expr(a->getBase()));
+    TRY(index, expr(a->getIdx()));
+    std::string k = "pork_vi" + std::to_string(++loops_);
+    return "(" + base + ").l[({ long long " + k + " = (long long)(" + index + "); __CPROVER_assert(" + k +
+           " >= 0 && " + k + " < " + std::to_string(v->getNumElements()) + ", " +
+           quoted("vector element index out of range") + "); " + k + "; })]";
+  }
+  const VectorType* v = pork::vectorType(e->getType());
+  if (v == nullptr) return std::nullopt;
+  if (const auto* b = dyn_cast<BinaryOperator>(e)) {
+    if (b->getOpcode() == BO_Assign || b->getOpcode() == BO_Comma) return std::nullopt;
+    TRY(l, expr(b->getLHS()));
+    TRY(r, expr(b->getRHS()));
+    if (const auto* ca = dyn_cast<CompoundAssignOperator>(b)) {
+      TRY(x, simdBinary(BinaryOperator::getOpForCompoundAssignment(ca->getOpcode()), b->getLHS()->getType(),
+                        b->getRHS()->getType(), b->getType(), l, r));
+      return "(" + l + " = " + x + ")";
+    }
+    return simdBinary(b->getOpcode(), b->getLHS()->getType(), b->getRHS()->getType(), b->getType(), l, r);
+  }
+  if (const auto* u = dyn_cast<UnaryOperator>(e)) {
+    TRY(x, expr(u->getSubExpr()));
+    QualType et = v->getElementType();
+    TRY(t, cType(et));
+    switch (u->getOpcode()) {
+      case UO_Plus: return x;
+      case UO_Minus:
+        return simdMap(*v, *v, x, [&](const std::string& l) -> Text {
+          if (et->isIntegerType()) return simdWrap(BO_Sub, et, "0", l);
+          return "(-" + l + ")";
+        });
+      case UO_Not: return simdMap(*v, *v, x, [&](const std::string& l) -> Text { return "(" + t + ")~" + l; });
+      default: return fail(std::string("the vector operator ") + UnaryOperator::getOpcodeStr(u->getOpcode()).str() +
+                           " (not translated yet)");
+    }
+  }
+  if (const auto* c = dyn_cast<CastExpr>(e)) {
+    const Expr* sub = c->getSubExpr();
+    if (c->getCastKind() == CK_VectorSplat) {
+      TRY(x, expr(sub));
+      TRY(vt, simdType(*v));
+      TRY(t, cType(v->getElementType()));
+      std::string s = "pork_vs" + std::to_string(++loops_), lanes;
+      for (unsigned k = 0; k < v->getNumElements(); ++k) lanes += (k == 0 ? "" : ", ") + s;
+      return "({ " + t + " " + s + " = (" + t + ")(" + x + "); (" + vt + "){ { " + lanes + " } }; })";
+    }
+    if (c->getCastKind() == CK_BitCast) {
+      // (g) the bytes, read as the other type.
+      const VectorType* from = pork::vectorType(sub->getType());
+      if (from == nullptr) return std::nullopt;
+      TRY(x, expr(sub));
+      TRY(ft, simdType(*from));
+      TRY(tt, simdType(*v));
+      if (ft == tt) return x;
+      std::string pun = "union pork_pun_" + mangled(ft) + "_" + mangled(tt);
+      if (types_.insert(pun).second) out_.decls.emplace_back(pun, pun + " {\n  " + ft + " a;\n  " + tt + " b;\n};\n");
+      return "((" + pun + "){ .a = " + x + " }).b";
+    }
+    if (c->getCastKind() == CK_NoOp || c->getCastKind() == CK_LValueToRValue) return std::nullopt;
+    return fail(std::string("cast ") + c->getCastKindName() + " of a vector (not translated yet)");
+  }
+  if (const auto* sv = dyn_cast<ShuffleVectorExpr>(e)) {
+    if (sv->getNumSubExprs() < 3) return fail("__builtin_shufflevector with a vector of indices");
+    const VectorType* in = pork::vectorType(sv->getExpr(0)->getType());
+    TRY(a, expr(sv->getExpr(0)));
+    TRY(b, expr(sv->getExpr(1)));
+    TRY(it, simdType(*in));
+    TRY(rt, simdType(*v));
+    std::string id = std::to_string(++loops_), pa = "pork_va" + id, pb = "pork_vb" + id, lanes;
+    unsigned n = in->getNumElements();
+    for (unsigned k = 2; k < sv->getNumSubExprs(); ++k) {
+      std::optional<llvm::APSInt> i = sv->getExpr(k)->getIntegerConstantExpr(ctx_);
+      if (!i || i->isNegative()) return fail("__builtin_shufflevector with an undefined lane");
+      unsigned j = static_cast<unsigned>(i->getZExtValue());
+      lanes += (k == 2 ? "" : ", ") + (j < n ? lane(pa, j) : lane(pb, j - n));
+    }
+    return "({ " + it + " " + pa + " = " + a + "; " + it + " " + pb + " = " + b + "; (" + rt + "){ { " + lanes +
+           " } }; })";
+  }
+  if (const auto* cv = dyn_cast<ConvertVectorExpr>(e)) {
+    const VectorType* from = pork::vectorType(cv->getSrcExpr()->getType());
+    TRY(x, expr(cv->getSrcExpr()));
+    QualType fe = from->getElementType(), te = v->getElementType();
+    TRY(t, cType(te));
+    return simdMap(*from, *v, x, [&](const std::string& l) -> Text {
+      if (fe->isRealFloatingType() && te->isIntegerType()) return floatToInt(fe, te, l);  // (e)
+      if (fe->isRealFloatingType() && te->isRealFloatingType()) return floatCast(fe, te, l);
+      return "(" + t + ")(" + l + ")";  // (a) an integer conversion truncates
+    });
+  }
+  if (const auto* co = dyn_cast<ConditionalOperator>(e); co != nullptr && pork::vectorType(co->getCond()->getType())) {
+    const VectorType* cvt = pork::vectorType(co->getCond()->getType());
+    TRY(c, expr(co->getCond()));
+    TRY(a, expr(co->getTrueExpr()));
+    TRY(b, expr(co->getFalseExpr()));
+    TRY(ct, simdType(*cvt));
+    TRY(vt, simdType(*v));
+    std::string id = std::to_string(++loops_), pc = "pork_vc" + id, pa = "pork_va" + id, pb = "pork_vb" + id,
+                pr = "pork_vr" + id, lanes;
+    // A vector_size condition selects where the lane is not 0; an
+    // ext_vector_type one where its high bit is set (clang: icmp slt 0,
+    // also for unsigned lanes).
+    QualType cet = cvt->getElementType();
+    bool high = isa<ExtVectorType>(co->getCond()->getType().getCanonicalType());
+    TRY(cu, cType(ctx_.getCorrespondingUnsignedType(cet)));
+    std::string top = std::to_string(ctx_.getIntWidth(cet) - 1);
+    for (unsigned k = 0; k < v->getNumElements(); ++k) {
+      std::string test = high ? "((unsigned long long)(" + cu + ")(" + lane(pc, k) + ") >> " + top + ") != 0"
+                              : lane(pc, k) + " != 0";
+      lanes += lane(pr, k) + " = " + test + " ? " + lane(pa, k) + " : " + lane(pb, k) + "; ";
+    }
+    return "({ " + ct + " " + pc + " = " + c + "; " + vt + " " + pa + " = " + a + "; " + vt + " " + pb + " = " + b +
+           "; " + vt + " " + pr + "; " + lanes + pr + "; })";
+  }
+  if (const auto* il = dyn_cast<InitListExpr>(e)) {
+    // A list gives the first lanes; the others are 0.
+    TRY(vt, simdType(*v));
+    std::string lanes;
+    for (unsigned k = 0; k < il->getNumInits(); ++k) {
+      if (pork::vectorType(il->getInit(k)->getType()) != nullptr) return fail("a vector list of vectors");
+      TRY(x, expr(il->getInit(k)));
+      lanes += (k == 0 ? "" : ", ") + x;
+    }
+    return "(" + vt + "){ { " + (lanes.empty() ? std::string("0") : lanes) + " } }";
+  }
+  if (isa<ImplicitValueInitExpr, CXXScalarValueInitExpr>(e)) {
+    TRY(vt, simdType(*v));
+    return "(" + vt + "){ { 0 } }";
+  }
+  return std::nullopt;
+}
+
+}  // namespace pork::ctranslate

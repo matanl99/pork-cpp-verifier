@@ -305,6 +305,12 @@ std::string Translator::assumeValid(QualType t, const std::string& path, const I
     if (inner.empty()) return "";
     return "  for (unsigned long " + k + " = 0; " + k + " < " + n + "; ++" + k + ") {\n" + inner + "  }\n";
   }
+  if (const auto* v = t->getAs<VectorType>()) {  // SLV-255: each lane as a scalar input
+    std::string out;
+    for (unsigned k = 0; k < v->getNumElements(); ++k)
+      out += assumeValid(v->getElementType(), path + ".l[" + std::to_string(k) + "]", storage);
+    return out;
+  }
   if (const auto* bt = t->getAs<BuiltinType>()) {
     // SLV-64: en bool i indata är 0 eller 1 (en annan representation är UB
     // att skapa); testramens godtyckliga struct ger annars fältet andra bitar.
