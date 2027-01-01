@@ -73,7 +73,8 @@ than through the GOT, a register known to hold functions or such a
 computed jump, a function it cannot find, recursion, an IFUNC resolver that calls or jumps out, a
 write of %rsp other than push, pop, leave and constant adjustments, a
 push or decrease of %rsp that a backward jump can repeat (a loop), or
-code that runs on past the end of its function. The
+code that runs on past the end of its function. A trap (ud0, ud1, ud2,
+hlt) ends its path: it faults, and a handler that returns runs it again. The
 function is then left out of the file and the reason goes to stderr.
 
 The numbers belong to the libraries read, with their build: compute the
@@ -139,6 +140,10 @@ MAX_VALUES = 4096
 ARGUMENT_REGISTERS = ("%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9")
 CALLEE_SAVED = ("%rbx", "%rbp", "%r12", "%r13", "%r14", "%r15")
 CALLER_SAVED = ("%rax", "%rcx", "%rdx", "%rsi", "%rdi", "%r8", "%r9", "%r10", "%r11")
+# Instructions that end their path: they fault in user mode (SIGILL,
+# SIGSEGV) and a handler that returns runs them again. int3 is not one: a
+# handler for its SIGTRAP returns after it.
+TRAPS = re.compile(r"(ud[012][lqw]?|hlt)")
 # Instructions that write no general register.
 NO_REGISTER_WRITE = ("cmp", "cmpb", "cmpw", "cmpl", "cmpq", "test", "testb", "testw", "testl", "testq",
                      "bt", "btl", "btq", "nop", "nopw", "nopl", "endbr64", "endbr32", "ud2", "hlt",
@@ -157,6 +162,11 @@ def plain(op):
     repeated instruction, which write registers they do not name)."""
     return op.startswith(PLAIN) and not op.startswith(("cmpxchg", "xadd")) and \
         not re.match(r"(movs|stos|lods|scas|cmps|ins|outs)[bwlq]?$", op)
+
+
+def trap(op):
+    """Whether the mnemonic is one of TRAPS (objdump may add a size suffix)."""
+    return TRAPS.fullmatch(op) is not None
 
 
 def operands(args):
@@ -829,6 +839,8 @@ class Walker:
                     raise Unknown(f"{name}: ret with {off} bytes on the stack (a return to a pushed "
                                   f"address), at {lib.short}+{at:#x}")
                 continue
+            if trap(op):
+                continue
             if op.startswith("call") and self.new_handler_call(lib, code, i):
                 # Left out (-nohandler): pork uses the line only when the
                 # program installs no handler. Then the allocation is retried.
@@ -938,6 +950,8 @@ class Walker:
                 elif op.startswith("call"):
                     if self.can_return(self.target(lib, code[i], start, end)):
                         work.append(i + 1)
+                elif trap(op):
+                    pass  # the path ends here
                 elif op.startswith("j"):
                     where = self.target(lib, code[i], start, end)
                     if where is None:

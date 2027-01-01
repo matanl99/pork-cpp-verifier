@@ -512,6 +512,31 @@ table:
     .uleb128 0
 .Lcs_catches_tab_end:
     .text
+
+    # A trap ends its path (the code GCC emits for __builtin_trap and
+    # unreachable code, a cold part that starts with ud2): nothing runs on.
+    fn traps
+    sub $24, %rsp
+    test %rdi, %rdi
+    je 1f
+    add $24, %rsp
+    ret
+1:  ud2
+    end traps
+
+    fn halts
+    hlt
+    end halts
+
+    # int3 resumes after it when a handler returns: it does not end a path.
+    fn breaks
+    int3
+    end breaks
+
+    fn after_breaks
+    ret
+    end after_breaks
+
     # glibc's second computed-jump form: the index masked in an earlier
     # block, scaled by shl and lea (r,r,2) to 96 bytes, added to the base
     # in the jump's own register; 16 entries of 96 bytes.
@@ -865,6 +890,9 @@ EXPECT = {
     "mm_out": None,
     "noret_call": 8 + 8 + 128,
     "falls_off": None,
+    "traps": 24 + 128,
+    "halts": 128,
+    "breaks": None,
 }
 VERSIONED_EXPECT = {"thing": 64 + 128, "calls_thing": 8 + 64 + 128}
 REASONS = {
@@ -895,6 +923,7 @@ REASONS = {
     "mm_partial": "not known on every path",
     "mm_out": "no instruction of the function",
     "falls_off": "runs on past its end",
+    "breaks": "runs on past its end",
 }
 
 
