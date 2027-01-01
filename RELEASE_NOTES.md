@@ -3,7 +3,232 @@
 The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 [`spec/`](spec/).
 
-## Unreleased
+## 0.23.0
+
+Changes since 0.22.0.
+
+### Changes that may change a verdict or stop a run
+
+This release closes no hole found in 0.22.0 and tightens no check that
+0.22.0 made. Its verdict changes are gains: scalar unions, vector types,
+x86 intrinsics and vector loads and stores, array owners with a literal
+length, and some accessor and predicate forms in contracts are
+accepted now, so a function that 0.22.0 rejected may get a level. Stack
+and heap bounds are new and appear only with their options. Whether a
+function allocates is new too: it is reported with `--allocation`,
+recorded in receipts, and checked for functions marked `PORK_NO_ALLOC`.
+
+- **Silver: a precondition self-test that stops at a loop limit says so**
+  (SLV-20). A `PORK_PRE` whose check runs a loop, such as `std::all_of`
+  over more elements than the unwinding limit, was reported as
+  `preconditions can never hold (contradiction)` when the search stopped
+  at the limit before an input reached the witness. It is now `not
+  silver (model limit): loop proof reached the unrolling limit`, for both
+  models; a real contradiction is still `not silver (contradiction)`.
+- **Silver: a postcondition's lambda that captures a parameter** (SLV-18).
+  In `PORK_POST(const R& r, std::all_of(r.begin(), r.end(), [n](int x) {
+  return x < n; }))`, the capture is the parameter's value on entry, as
+  the parameter is everywhere else in a postcondition, also when the body
+  changes `n`. Such a function, and a caller of a function whose
+  postcondition calls `std::all_of` with a lambda, got C that did not
+  compile; they are now proved or refuted.
+
+### Resource bounds
+
+- **The stack one call uses** (SLV-250 to SLV-253). With
+  `--stack-usage=<dir>`, Pork reads the `.su` files of a clang
+  `-fstack-usage` build of the same sources and puts a line under each
+  Silver, Gold or Diamond verdict: `stack <= B bytes (frames from <dir>)`
+  (the function's frame plus the largest of the red zone, an inserted
+  call and each call: return address plus the callee's bound), or `stack
+  unknown (<reason>)` for an indirect call, a dynamic frame, a callee
+  without a frame size, or recursion without a proved depth. Recursion
+  counts at the depth its proof unrolled. A function the build inlined
+  everywhere counts 0, as an assumption the verdict names; in the short
+  form the missing standard library frames are one assumption, while the
+  project's own functions are named. Library functions without a body
+  need a `stack <name> <bytes>` line, and the routines the compiler
+  inserts an `inserted <bytes>` line, from `--stack-summary=<file>`. A
+  name may be mangled, or as Pork prints it in a reason
+  (`std::__throw_logic_error`, `operator new`, which then covers every
+  overload). A summary line that no called function uses gets a warning
+  on stderr. GCC's `.su` form is refused. A call that the build inlined
+  still counts on top of its caller's frame (a `.su` file cannot show
+  which calls were inlined), so a bound may be larger than needed, never
+  smaller. `--verdicts-out` gets `stack_bound` and `stack_unknown`.
+- **Threads** (SLV-256, SLV-257). Each place that starts a thread (a
+  std::thread or std::jthread from a function or a lambda, `emplace_back`
+  on a vector of std::jthread, `std::async(std::launch::async, ...)` with
+  that policy written out) gets `thread at <file>:<line>: stack <= B
+  bytes` for the thread's own stack, under every Silver function that
+  reaches it; the summary lines `thread`, `async` and `async-caller` give
+  the library's part. Any other std::async, and a wait on another future,
+  has no bound.
+- **A stack limit** (SLV-256). `--stack-limit=<bytes>` (also K or M)
+  makes a Silver, Gold or Diamond verdict whose bound is over the limit
+  or unknown, or one of whose threads needs more than `--thread-stack`
+  (8M by default, named as an assumption), into `not silver (stack
+  limit)`, naming every failure. Without `--stack-limit` the stack lines
+  are information only. The receipt records neither the bounds nor their
+  assumptions.
+- **A throw counts the unwinder** (SLV-251). A function that reaches a
+  throw expression, or calls a function the summary marks `throws <name>`
+  (built in: every `operator new` and `operator new[]`, `__cxa_throw`,
+  `__cxa_rethrow`, `std::rethrow_exception` and libstdc++'s
+  `std::__throw_*` helpers), adds the unwinder's use from the summary
+  line `unwind <bytes>`, named in the verdict as `the unwinder uses <=
+  <bytes>`. Pork does not compute that number; without the line the
+  bound is unknown (`no bound for the unwinder (a throw at
+  <file>:<line>)`).
+- **`tools/stack_summary.py` computes a stack summary from shared
+  libraries** (SLV-251). It reads x86-64 ELF libraries (by default the
+  compiler's libstdc++, libc, libgcc_s and libm) and writes the `stack`,
+  `inserted` and `throws` lines it can bound from the machine code: it
+  follows `%rsp` along each path, calls through the PLT and GOT, IFUNCs
+  by every implementation their resolver can return, computed jumps
+  through a table when the index's values are known on every path,
+  function pointers passed in registers, and C++ landing pads. Anything
+  else (an indirect call or jump it cannot follow, recursion, a stack
+  that grows in a loop, an unwind table it cannot read fully) gets no
+  line and a reason on stderr. Some lines rest on named assumptions,
+  which Pork repeats in the verdict:
+  - `-nonfatal`: glibc's fatal-error exits (`abort`, `__libc_fatal`,
+    `__stack_chk_fail`, the loader's `_dl_fatal_printf`, libstdc++'s
+    `std::terminate` and `__cxa_call_terminate`, and routines that only
+    lead into them) are not taken, and `operator new` calls no new
+    handler. A routine that may throw is never a fatal-error exit.
+    Pork uses a line that rests on the second part only when no unit
+    of the program names `std::set_new_handler`.
+  - `-depth`: a call cycle the machine code cannot bound (in malloc, or
+    the emergency pool of `__cxa_allocate_exception`) is at most as deep
+    as the `--depth <routine> <n>` the user gives.
+  - `-rtldmalloc`, `-rtldmutex`: a call through the loader's allocator
+    hooks (`__rtld_malloc`, `__rtld_calloc`, `__rtld_realloc`,
+    `__rtld_free`) or mutex hooks goes to one of the values the loader
+    itself stores there.
+
+  The numbers belong to the libraries that were read: compute the file
+  again for the machine and toolchain you ship with. Pork has no built-in
+  frame sizes.
+- **A heap line under Silver verdicts** (SLV-258 to SLV-261, first part).
+  With `--heap --silver`, each verdict of Silver or above gets `heap <= 0
+  bytes (requested)` when the function allocates nothing, and otherwise
+  `heap unknown (...)`, naming the first allocation. Functions whose
+  allocations are `new`, `new[]` and `std::make_unique` get a bound from
+  separate heap queries (SLV-259, SLV-260): `heap <= 24 bytes
+  (requested)`, assuming libstdc++ allocation sizes. A std::vector of
+  scalars is counted for `push_back`, `emplace_back` and `reserve`, by
+  libstdc++'s growth rule (summaries/heap.txt), and so is a std::string
+  the function builds, from libstdc++'s 15-character small string
+  (construction from a literal, `push_back`, `reserve`, `append` and
+  `+=`). Growing an input string gives `the capacity of input string 's'
+  is not known`. Only the delete of a local owner counts as a release so
+  far. `--verdicts-out` gets `heap_bound` and `heap_unknown`.
+- **Does a function allocate?** (STN-270 to STN-272). With
+  `--allocation`, every verdict of Stone or above gets `allocates:
+  nothing` or names the first allocation, followed into callees
+  (`allocates: std::vector::push_back at a.cpp:13 (in fill)`), and
+  `--verdicts-out` gets `allocates`. `new`, `throw`, coroutine calls,
+  trusted functions, calls with unknown targets, and library functions
+  not listed in `summaries/std-alloc.txt` may allocate. Destructors,
+  copies, lambda bodies, implicit special members and calls through a
+  function pointer with known targets are followed; Pork's own contract
+  macros and unevaluated operands (`sizeof`, `decltype`, ...) call
+  nothing. Library operations on elements (`std::optional`'s
+  constructors, `std::min`, `find`, `sort`) allocate only when the
+  element operations or the comparator they are given do. The list says
+  that std::vector's and std::unique_ptr's moves, std::allocator's
+  constructors and `delete` of a local owner allocate nothing.
+  `PORK_NO_ALLOC` on a function makes allocating, or not being Stone, an
+  error with exit status 1; on a trusted function it is believed and
+  named as an assumption. Receipts record `allocates nothing`. How much a
+  function allocates is not reported here; that is the heap line.
+
+### SIMD
+
+- **Vector types and value intrinsics** (STN-269, SLV-255). GCC and clang
+  vector types (`vector_size`, `ext_vector_type`) of 16, 32 or 64 bytes
+  with a power of two of integer, float or double lanes, and the x86 types
+  the intrinsic headers define that way, are value types. Their
+  element-wise operators, scalar broadcasts, compares, the conditional
+  operator on a mask, `v[k]`, constant shuffles, conversions and casts
+  between vectors of one size are Stone, and so is a call of an intrinsic
+  on the list `summaries/intrinsics.txt` that only computes on values.
+  Silver writes vectors lane by lane: integer lanes wrap as clang defines
+  them; a lane division by zero, a shift count out of range, a float lane
+  that does not fit an integer and a lane index out of range are
+  findings. An intrinsic is translated from its header body; a builtin it
+  calls goes through a model in `summaries/x86_builtins.txt` (packs,
+  saturating arithmetic, min and max, pmaddwd, psadbw, pshufb, palignr,
+  pmovmskb, permutes, extracts and others), each checked against a
+  build, and named in the verdict as an assumption.
+- **Vector loads and stores at a position in a buffer** (STN-273,
+  SLV-262). The unaligned loads and stores of
+  `summaries/intrinsic-memory.txt` (the aligned forms name the unaligned
+  one) take a position in a std::span, std::array, std::vector, an array
+  or a field named directly (`b.data() + k`, `&b[k]`, `b + k`, `b`, also
+  a field of `*this`), under one cast to the intrinsic's pointer type.
+  Stone reads or writes the elements as `b[k]` does, and a store is a
+  statement of its own. Silver checks `vector load out of range` and
+  `vector store out of range`.
+- **Diamond: a block step may read its part with one vector load**
+  (DIA-8). Loops compared by rounds may read the part through one listed
+  load of the whole part (`part.data()` or `&part[0]`, `C * sizeof(T)`
+  bytes).
+
+### Stone and Silver
+
+- **Scalar unions** (STN-268, SLV-254). A union of C++ or C whose
+  members are scalars, trivial structs of scalars or owned arrays of
+  them, without bases, member functions or user-provided special members,
+  is a value type: a local, a parameter, a result, an element, a field or
+  an anonymous member. Silver tracks the active member: initialisation
+  and a store to a whole member make it active, and a read of another
+  member is a finding (`read of union member 'm' while 'n' is active`);
+  in C it tracks the bytes written. `PORK_ACTIVE(u.m)` names the active
+  member in a contract. To the flow, a union and every part of each of
+  its members are one place. A union with a pointer, reference,
+  bit-field, volatile, atomic, library or non-trivial member stays
+  rejected, with the member named.
+- **Stone: free functions that read around bad fields** (STN-267,
+  STN-12). A non-member function may take a `const C&` to a class that
+  only bad fields (a union, a `mutable` field) keep from being an object
+  type, when it touches none of them, uses the object only for member
+  accesses or passes it on to another such function (also as an operand
+  of an infix non-member operator), and writes nothing through it: `int
+  length(const Packet& p) { return p.len; }` is Stone, and Silver proves
+  it. As for methods (STN-179), no assumption is reported. A copy,
+  capture or other use of the whole object, and a class with a thread or
+  lock type, stay rejected, with the reason followed by `STN-267: ...`. A
+  member function of another class keeps its reason.
+- **Stone: methods that read around a user-provided copy or move member**
+  (STN-179). A user-provided copy or move constructor or assignment, of
+  the class or of a base, now counts as a bad field: a read-only method
+  that meets STN-179's conditions is Stone, as
+  `int type() const { return m_type; }` in a class whose base copies a
+  union member by hand. The method may not copy, move or assign the
+  object. A method that writes (STN-180) still needs a real bad field.
+- **Contracts about the contents of an array or container** (SLV-48,
+  STN-21, STN-156). `std::all_of`, `std::any_of` and `std::none_of` in
+  `PORK_PRE` and `PORK_POST` over a std::array, a std::vector or a
+  std::span, with `begin()`/`end()` or the ranges form, state a property
+  of every element; docs/provable_code.md shows the form. Stone follows
+  read-only accessors in contracts as in an assert, also `begin()` on a
+  postcondition's result and on a non-const reference parameter, and a
+  `std::ranges` predicate over a `std::span<const T>` is a read. Silver
+  translates the iterator form over a whole std::span.
+- **Array owners with a literal length** (STN-106). A class that
+  allocates `new T[4]{}` and stores `n_(4)` is an array owner; `new
+  int[4]{}` with `n_(3)` still breaks the invariant.
+- **Stone: a position that initializes a local is stored, not written**
+  (STN-21). `std::reverse_iterator<int*> x{std::rend(a) - std::size(a)}`
+  is accepted.
+- **Silver: the result of `s += x` and `s.append(x)` is the string**
+  (SLV-35). `(s += "ab").size()` and `(s += 'c')[0]` read the appended
+  string; the generated C did not compile.
+- **Silver: random reachability runs sample adjacent signed integers**
+  (SLV-88), so a pair of small signed inputs such as `-1, 0` is found
+  sooner.
 
 ### Diamond
 
@@ -13,109 +238,23 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   body for ...std::array...operator[]`; a library call translated as a
   contract still needs a body.
 
-### Silver
+### Changes to the output
 
-- **Stack summary lines take the name Pork prints** (SLV-251). In
-  `--stack-summary` and `summaries/stack.txt`, `stack std::__glibcxx_assert_fail 256`
-  and `stack operator new 32` (a name with spaces; the bytes are the last
-  field) are accepted next to mangled names, so a name can be copied from
-  a `has no frame size` reason. Such a line covers every overload; a
-  mangled line for the same function wins. A `--stack-summary` line whose
-  name matches no called function without a body now gets a warning on
-  stderr (before, it was silently unused).
+- **An untrusted `operator new` or `delete` names the owner types first**
+  (STN-24): `... which is not trusted: use std::make_unique, std::vector
+  or another owner type, or name 'operator new' and 'operator delete' (or
+  their [] forms) in a trust file (STN-24)`, with the help entry
+  HLP-OWN-1. A function that calls both gets the reason of the new.
+- **A `new[]` field that is no array owner says why** (STN-106): the
+  class is not in the form, it has no private std::size_t length field,
+  or the first failure of the array proof, and the reason names
+  std::unique_ptr<T[]> and std::vector<T>.
 
-- **A throw counts the unwinder** (SLV-251). The stack bound of a function
-  that reaches a throw expression, or a call of a function the summary data
-  marks `throws <name>` (the built-in data names every `operator new` and
-  `operator new[]`, `__cxa_throw`,
-  `__cxa_rethrow`, `std::rethrow_exception` and libstdc++'s
-  `std::__throw_*` helpers), now adds the unwinder's use from the new
-  summary line `unwind <bytes>`, named in the verdict as `the unwinder uses
-  <= <bytes>`. Pork does not compute that number. Without the line, such a
-  bound is unknown (`no bound for the unwinder (a throw at <file>:<line>)`);
-  before, the unwinder was left out, and the bound could be too small.
-  `tools/stack_summary.py` writes `throws <name>` for a function whose
-  walk reaches the unwinder (it no longer walks into it), and a stack
-  realigned with `and $-16,%rsp` is no longer unknown.
-  A call through one of glibc's allocator hooks in the loader
-  (`__rtld_malloc`, `__rtld_calloc`, `__rtld_realloc`, `__rtld_free`)
-  counts the larger of the two values the loader stores there (lines get
-  `-rtldmalloc`, an assumption
-  pork names), and the loader's `_dl_fatal_printf` is a fatal-error exit.
-  So are libstdc++'s `std::terminate` and `__cxa_call_terminate`; the
-  terminate handler they call is not followed.
-  A jump table whose index is the difference of two masked values (glibc's
-  SSE string compare) is followed: each pair of values is run to the jump,
-  so only the entries it can reach are read.
-  Calls through the loader's mutex hooks (`__rtld_mutex_lock`,
-  `__rtld_mutex_unlock`) count the values the loader stores there, its
-  no-op stub or libc's `pthread_mutex_lock`/`_unlock` (lines get
-  `-rtldmutex`, an assumption pork names).
+### Documentation
 
-- **The result of `s += x` and `s.append(x)` is the string** (SLV-35).
-  `(s += "ab").size()` and `(s += 'c')[0]` read the appended string; before,
-  the generated C did not compile.
-
-### Allocation
-
-- **std::vector's moves allocate nothing** (STN-271 data). The move
-  constructor, and the move assignment with std::allocator, take the
-  source's storage, so returning a local vector allocates nothing. A new
-  line form `member C::m(move)` names only the move operation; copies and
-  other allocators still count.
-- **std::unique_ptr's moves, operator[] and comparisons allocate
-  nothing** (STN-271 data). The move constructor and assignment run the
-  operations of the owned type and the deleter, so a destructor that
-  allocates still counts; std::default_delete is listed whole.
-- **`delete` of a local owner allocates nothing** (STN-270). The global
-  operator delete the compiler declares itself counted as a trusted call
-  that may allocate when a trust file named it; it is the library's, unless
-  the unit declares a global operator delete of its own.
-- **A heap line under Silver verdicts** (SLV-258 to SLV-261, first part).
-  With `--heap --silver`, each verdict of Silver or above gets
-  `heap <= 0 bytes (requested)` when the function allocates nothing, and
-  otherwise `heap unknown (...)`, naming the first allocation.
-  `--verdicts-out` gets `heap_bound` and `heap_unknown`. Functions whose
-  allocations are `new`, `new[]` and `std::make_unique` get a bound
-  from separate heap queries (SLV-259, SLV-260): `heap <= 24 bytes
-  (requested)`, assuming libstdc++ allocation sizes. Only the delete of
-  a local owner counts as a release so far. A std::vector of scalars is
-  counted for push_back, emplace_back and reserve, by libstdc++'s growth
-  rule (summaries/heap.txt). So is a std::string the function builds,
-  from libstdc++'s 15-character small string: construction from a
-  literal, push_back, reserve, append and +=. Growing an input string
-  gives `the capacity of input string 's' is not known`.
-- **std::allocator's constructors allocate nothing** (STN-271 data), so
-  `std::string s = "..."` (whose allocator is a default argument) is
-  answered by the string's own line.
-- **Does a function allocate?** (STN-270 to STN-272). With `--allocation`,
-  every verdict of Stone or above gets the line `allocates: nothing` or
-  names the first allocation, followed into callees
-  (`allocates: std::vector::push_back at a.cpp:13 (in fill)`), and
-  `--verdicts-out` gets `allocates`. `new`, `throw`, coroutine calls,
-  trusted functions, calls with unknown targets, and library functions
-  not listed in `summaries/std-alloc.txt` may allocate. Destructors,
-  copies and lambda bodies are followed. `PORK_NO_ALLOC` on a function
-  makes allocating, or not being Stone, an error with exit status 1. On a
-  trusted function it is believed and named as an assumption. Receipts
-  record `allocates nothing`. Library operations on elements
-  (`std::optional`'s constructors, `std::min`, `find`, `sort`) allocate
-  only when the element operations or the comparator they are given do.
-  How much a function allocates is not reported.
-
-### Stone and Silver
-
-- **Stone: free functions that read around bad fields** (STN-267, STN-12).
-  A non-member function may take a `const C&` to a class that only bad
-  fields (a union, a `mutable` field) keep from being an object type,
-  when it touches none of them, uses the object only for member accesses
-  or passes it on to another such function, and writes nothing through
-  it: `int length(const Packet& p) { return p.len; }` is Stone, and
-  Silver proves it. As for methods (STN-179), no assumption is reported.
-  A copy, capture or other use of the whole object, and a class with a
-  thread or lock type, stay rejected, with the reason followed by
-  `STN-267: ...`. A member function of another class is outside the rule
-  and keeps its reason as before.
+- **README** opens with what Pork verifies.
+- **docs/reference.md** explains the stack bound, the summary file and
+  its assumptions, and why a `.su` file cannot show inlining.
 
 ## 0.22.0
 
