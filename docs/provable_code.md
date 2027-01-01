@@ -527,9 +527,8 @@ prove the index. In a precondition it is checked at every call: a caller
 whose array may hold a 16 gets `precondition of 'sum_lookup'`. In a
 contract, take a result as `const T&` and use `cbegin()`/`cend()` on a
 non-const reference parameter: there a call of the non-const `begin()`
-counts as a side effect. For a postcondition, a named predicate such as
-`in_table` is the form that works at every caller; a lambda there is not
-translated at the call yet.
+counts as a side effect. The predicate may be a named function such as
+`in_table` or a lambda ([corpus 1480](../corpus/1480_silver_post_lambda_caller.cpp)).
 
 ## 10. Type invariants are checked at every call
 

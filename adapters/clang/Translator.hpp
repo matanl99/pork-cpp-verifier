@@ -352,6 +352,7 @@ class Translator {
   std::string defineFunction(const RunState& s, const TranslationHarness& frame, const std::string& name, bool assume);
   void buildDefinition(RunState& s, const TranslationHarness& frame);
   Text contractText(RunState& s, const TranslationHarness& frame);
+  std::string lambdaCopies(std::string& text, bool assumed) const;
   std::expected<void, std::string> buildContract(RunState& s, const TranslationHarness& frame);
   std::expected<void, std::string> buildInterfacePredicates(const RunState& s, const TranslationHarness& frame);
   std::expected<void, std::string> buildLiskovProofs(const RunState& s, const TranslationHarness& frame);
@@ -1825,6 +1826,10 @@ class Translator {
   // SLV-48: iteratorvariabel -> behållaren
   std::map<const CXXMethodDecl*, std::string> lambdaNames_;
   std::string lambdaDefs_;
+  // SLV-18: each lambda's C name and definition, in the order they were
+  // defined (an inner lambda before the one that calls it), for the
+  // copies a contract uses (assumedLambdas).
+  std::vector<std::pair<std::string, std::string>> lambdaDefList_;
   // SLV-52: calls of the lambdas that capture nothing with arbitrary
   // scalar arguments (out_.lambdaEntry).
   std::string lambdaProbes_;

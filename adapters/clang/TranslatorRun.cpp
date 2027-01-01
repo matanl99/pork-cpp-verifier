@@ -821,7 +821,54 @@ Text Translator::contractText(RunState& s, const TranslationHarness& frame) {
     c += "  __CPROVER_assume(" + condition + ");\n";
   }
   c += fd_.getReturnType()->isVoidType() ? "}\n" : "  return pork_result;\n}\n";
-  return s.holds + head + c;
+  // SLV-18: a lambda the contract calls (in std::all_of) is defined with
+  // the body, which a caller does not have. The precondition is checked
+  // at the call, so its lambdas keep their checks; the postcondition's
+  // are assumed there.
+  std::string pre = s.holds + head;  // the precondition as a predicate too
+  const std::string checked = lambdaCopies(pre, false);
+  const std::string assumed = lambdaCopies(c, true);
+  return checked + assumed + pre + c;
+}
+
+// SLV-18: copies of the lambdas text calls, directly or through each
+// other, with `__checked` or `__assumed` added to the name, renamed in text
+// too. A copy for a postcondition assumes pork's checks (as assumedChecks
+// does for the condition itself); the body's reachability markers are left
+// out of both.
+std::string Translator::lambdaCopies(std::string& text, bool assumed) const {
+  std::vector<bool> used(lambdaDefList_.size(), false);
+  std::string scan = text;
+  // A lambda may call only lambdas defined before it: one pass from the last.
+  for (std::size_t i = lambdaDefList_.size(); i-- > 0;) {
+    if (scan.find(lambdaDefList_[i].first + "(") == std::string::npos) continue;
+    used[i] = true;
+    scan += lambdaDefList_[i].second;
+  }
+  const std::string suffix = assumed ? "__assumed(" : "__checked(";
+  auto rename = [&](std::string& t) {
+    for (std::size_t i = 0; i < lambdaDefList_.size(); ++i) {
+      if (!used[i]) continue;
+      const std::string from = lambdaDefList_[i].first + "(", to = lambdaDefList_[i].first + suffix;
+      for (std::size_t at = t.find(from); at != std::string::npos; at = t.find(from, at + to.size()))
+        t.replace(at, from.size(), to);
+    }
+  };
+  const std::string reach = "#ifdef " + reachMacro(out_.name) + "\n";
+  std::string defs;
+  for (std::size_t i = 0; i < lambdaDefList_.size(); ++i) {
+    if (!used[i]) continue;
+    std::string def = lambdaDefList_[i].second;
+    for (std::size_t at = def.find(reach); at != std::string::npos; at = def.find(reach, at)) {
+      const std::size_t end = def.find("#endif\n", at);
+      if (end == std::string::npos) break;
+      def.erase(at, end + 7 - at);
+    }
+    rename(def);
+    defs += assumed ? assumedChecks(def) : def;
+  }
+  rename(text);
+  return defs;
 }
 
 // Kontraktsversionen (modulärt bevis): förvillkoret kontrolleras, sedan

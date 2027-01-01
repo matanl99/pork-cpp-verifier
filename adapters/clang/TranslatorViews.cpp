@@ -1406,8 +1406,10 @@ Text Translator::lambdaFunction(const CXXMethodDecl& op, const LambdaExpr* le, b
       if (preCondition(s) != nullptr) return fail("PORK_PRE in a lambda");
     const std::size_t firstReach = out_.reach.size();
     TRY(b, stmt(body));
-    lambdaDefs_ += lineOf(le != nullptr ? le->getBeginLoc() : closure.getBeginLoc()) + "static " + ret + " " +
-                   name + "(" + (params.empty() ? "void" : params) + ")\n" + b;
+    const std::string def = lineOf(le != nullptr ? le->getBeginLoc() : closure.getBeginLoc()) + "static " + ret +
+                            " " + name + "(" + (params.empty() ? "void" : params) + ")\n" + b;
+    lambdaDefs_ += def;
+    lambdaDefList_.emplace_back(name, def);
     // SLV-52: a lambda that captures nothing and takes scalars is a function
     // of its arguments alone: it can be proved for every argument.
     bool probe = closure.capture_size() == 0 && out_.reach.size() > firstReach;
