@@ -489,7 +489,9 @@ length. A zero-length allocation may have a non-null pointer. Only a
 method that allocates, releases or transfers storage may change the
 length. A new array records the value of its bound at allocation.
 Storing a length requires the same value at exit, possibly through a
-local constant. Moves transfer both components and clear both source
+local constant. A bound and a stored length are a size_t parameter, the
+length field, or an integer literal (`new int[4]{}` with `n_(4)`); a
+literal is the same value only as the same number. Moves transfer both components and clear both source
 fields on a direct transfer. A swap transfers both components in each
 direction, including when used for move assignment. The method proof
 follows both equality and inequality tests between this and the address

@@ -6,24 +6,39 @@
 #include "LibraryOrigin.hpp"
 #include <clang/Basic/SourceManager.h>
 
+#include <cstdint>
+
 namespace pork {
 namespace {
 using namespace clang;
 using namespace owning_detail;
 
-// Null denotes zero, not absence of an allocation. Distinct entry lengths
-// use distinct symbols even when the caller might pass equal sized arrays.
-using Extent = const ValueDecl*;
+// A length: a symbol (a parameter's value, or an entry length) or a
+// constant. Null with constant 0 denotes zero, not absence of an
+// allocation. Distinct entry lengths use distinct symbols even when the
+// caller might pass equal sized arrays; a constant equals only itself.
+struct Extent {
+  const ValueDecl* symbol = nullptr;
+  std::uint64_t constant = 0;
+  Extent() = default;
+  Extent(const ValueDecl* s) : symbol(s) {}
+  static Extent of(std::uint64_t k) {
+    Extent e;
+    e.constant = k;
+    return e;
+  }
+  bool operator==(const Extent&) const = default;
+};
 struct Allocation {
   OwnerSlot slot;
-  Extent extent = nullptr;
+  Extent extent{};
 };
 struct Buffer {
   Allocation data;
   std::optional<Extent> length;
 
   bool initialize(bool full, Extent symbol) {
-    length = data.extent = full ? symbol : nullptr;
+    length = data.extent = full ? symbol : Extent{};
     return full ? data.slot.acquire() : data.slot.clear();
   }
   bool matches() const {
@@ -47,7 +62,7 @@ struct Execution {
   Allocation temporary{};
   const VarDecl* local = nullptr;
   const VarDecl* alias = nullptr;
-  Extent aliasValue = nullptr;
+  Extent aliasValue{};
   bool stopped = false;
   std::string error{};
 
@@ -79,7 +94,9 @@ struct Execution {
 
   std::optional<Extent> value(const Expr* e) {
     e = e->IgnoreParenImpCasts();
-    if (const auto* n = dyn_cast<IntegerLiteral>(e); n && n->getValue().isZero()) return Extent{};
+    // An integer literal is its value (`new T[4]{}` with `n_(4)`).
+    if (const auto* n = dyn_cast<IntegerLiteral>(e); n && n->getValue().getActiveBits() <= 64)
+      return Extent::of(n->getValue().getZExtValue());
     if (isThisField(e, size)) return self.length;
     const auto* v = named(e);
     if (alias && alias == v) return aliasValue;
@@ -106,7 +123,7 @@ struct Execution {
       }
       operations.insert(call->getArg(0)->IgnoreParenImpCasts());
       if (!self.data.slot.takeFrom(other.data.slot)) return fail("invalid array transfer");
-      self.data.extent = std::exchange(other.data.extent, nullptr);
+      self.data.extent = std::exchange(other.data.extent, Extent{});
       return true;
     }
     if (field == &size) {
@@ -115,12 +132,12 @@ struct Execution {
     }
     Allocation& dest = field ? self.data : temporary;
     if (isa<CXXNullPtrLiteralExpr>(e)) {
-      dest.extent = nullptr;
+      dest.extent = Extent{};
       return dest.slot.clear() || fail("discard of live array");
     }
     if (field && local && named(e) == local) {
       if (!dest.slot.takeFrom(temporary.slot)) return fail("invalid temporary transfer");
-      dest.extent = std::exchange(temporary.extent, nullptr);
+      dest.extent = std::exchange(temporary.extent, Extent{});
       local = nullptr;
       return true;
     }
