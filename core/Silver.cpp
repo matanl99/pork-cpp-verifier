@@ -1360,6 +1360,7 @@ std::set<std::size_t> SilverRun::evaluateVerdicts() {
       v.kind = Verdict::Kind::silver;
       v.proverNote = note;
       v.sizeBound = boundOf(work[i]);
+      v.proofRounds = prover.proofRounds(programs[work[i].proof]);
       addAssumptions(work[i], v);
       // SLV-70: with no input of a bounded size the size bounds of the types
       // are not assumptions of the proof.

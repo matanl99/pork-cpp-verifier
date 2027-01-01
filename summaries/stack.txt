@@ -1,0 +1,13 @@
+# Stack summary data (SLV-251): frame sizes Pork cannot read from a build.
+# A # starts a comment to the end of the line.
+#
+#   stack <name> <bytes>   the stack a function without a definition in the
+#                          analysis uses, return addresses below it included
+#                          (by linker name, or the plain name of a C function)
+#   inserted <bytes>       a bound for every routine the compiler inserts on
+#                          its own (a memcpy for a large copy, __stack_chk_fail)
+#
+# Every number here is an assumption that the verdict names. None is given
+# yet: without an `inserted` line every bound is unknown. Supply a file of
+# your own, for your libc and flags, with --stack-summary=FILE; its lines
+# add to these and override them.

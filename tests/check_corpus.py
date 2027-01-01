@@ -46,6 +46,12 @@ fel men beskriver det olika:
 Kontrakt för betrodda funktioner (Silver): `NN_namn.contracts.c` bredvid fallet
 (`contracts.c` i en katalog), skickas som `--contracts`.
 
+Stack bound (SLV-250 to SLV-253): a directory `NN_name.frames/` (`frames/` in a
+case directory) with .su files is passed as `--stack-usage`, and
+`NN_name.stack.txt` (`stack.txt`) as `--stack-summary`. Then every stack line
+under a verdict needs `// expect-stack: <substring>` on a line above the
+function (as expect-note), and each such line needs its stack line.
+
 Standard: C++23 (C: c17), eller `// std: c++20` någonstans i filen (för regler
 som beror på språkläget, t.ex. P2718).
 
@@ -114,6 +120,7 @@ EXPECT = re.compile(
 EXPECT_VIOLATION = re.compile(r"//\s*expect-violation(?::\s*(\S+))?\s*$")
 EXPECT_WARNING = re.compile(r"//\s*expect-warning:\s*(.+?)\s*$")
 EXPECT_NOTE = re.compile(r"//\s*expect-note:\s*(.+?)\s*$")
+EXPECT_STACK = re.compile(r"//\s*expect-stack:\s*(.+?)\s*$")
 # Ett fel som stoppar körningen (STN-173: en trust-rad som typen bryter mot):
 # pork slutar med 2 och skriver `fil:rad:kol: error: ...` för raden under.
 EXPECT_ERROR = re.compile(r"//\s*expect-error:\s*(.+?)\s*$")
@@ -159,6 +166,22 @@ def error_expectations(files):
             for p in pending:
                 out.add((f.resolve(), n, p))
             pending = []
+    return out
+
+
+def stack_expectations(files):
+    """(file, line) -> substring for `// expect-stack:` (the line below, as
+    expect-note): the stack line under the verdict there (SLV-253)."""
+    out = {}
+    for f in files:
+        pending = None
+        for n, line in enumerate(f.read_text().splitlines(), start=1):
+            if m := EXPECT_STACK.search(line):
+                pending = m.group(1)
+                continue
+            if pending is not None and not line.strip().startswith("//"):
+                out[(f.resolve(), n)] = pending
+                pending = None
     return out
 
 
@@ -366,6 +389,14 @@ def summaries_file(case):
     return ["--summaries", str(s)] if s.exists() else []
 
 
+def stack_files(case):
+    """--stack-usage and --stack-summary for a case with frames (SLV-250)."""
+    d = case / "frames" if case.is_dir() else case.with_suffix(".frames")
+    s = case / "stack.txt" if case.is_dir() else case.with_suffix(".stack.txt")
+    out = ["--stack-usage", str(d)] if d.is_dir() else []
+    return out + (["--stack-summary", str(s)] if s.exists() else [])
+
+
 def contracts_file(case):
     c = case / "contracts.c" if case.is_dir() else case.with_suffix(".contracts.c")
     return ["--contracts", str(c)] if c.exists() else []
@@ -443,6 +474,7 @@ def stone_command(pork, case, files, extra, summaries=None):
     sm = ["--summaries", summaries] if summaries else summaries_file(case)
     # Also isolate standalone runs. The flag is part of the shared cache key.
     return [str(pork), "--no-config", "--assumptions=full", *extra, *trust_file(case), *sm, *contracts_file(case),
+            *stack_files(case),
             *map(str, files), "--", std_flag(files), f"-I{include}"]
 
 
@@ -527,6 +559,9 @@ def run_case(pork, case, files, extra, prover):
 
     errors = []
     seen = set()
+    want_stack = stack_expectations([*files, *header_files(case)])
+    seen_stack = set()
+    last_where = None  # the verdict line above a stack line
     counted = {}  # domord -> antal domrader, mot sammanfattningen
     summary = None
     difference = False  # under a verdict whose reason is a PORK_EQUIVALENT difference
@@ -555,6 +590,15 @@ def run_case(pork, case, files, extra, prover):
         # line: no verdict.
         if line.startswith("  induction: "):
             continue
+        # SLV-253: the stack bound under a Silver verdict line.
+        if line.startswith("  stack "):
+            want = want_stack.get(last_where)
+            if want is None:
+                errors.append(f"no expect-stack for: {line}")
+            elif want not in line:
+                errors.append(f"expected stack line containing '{want}': {line}")
+            seen_stack.add(last_where)
+            continue
         # GLD-5: how many results the postcondition admits, under the
         # verdict line, with an example below it: no verdict.
         if line.startswith("  POST return values per input: "):
@@ -580,6 +624,7 @@ def run_case(pork, case, files, extra, prover):
         difference = "PORK_EQUIVALENT: " in (m.group(6) or "")
         counted[m.group(5)] = counted.get(m.group(5), 0) + 1
         where = (Path(m.group(1)).resolve(), int(m.group(2)))
+        last_where = where
         key = (*where, m.group(4))
         if key not in exp:
             key = (*where, None)
@@ -613,6 +658,8 @@ def run_case(pork, case, files, extra, prover):
     for key in exp.keys() - seen:
         name = f" ({key[2]})" if key[2] else ""
         errors.append(f"no output for expectation at {key[0]}:{key[1]}{name}")
+    for where in want_stack.keys() - seen_stack:
+        errors.append(f"no stack line at {where[0]}:{where[1]}")
 
     seen_v = set()
     for line in proc.stderr.splitlines():

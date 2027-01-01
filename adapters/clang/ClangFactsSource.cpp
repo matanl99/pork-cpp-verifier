@@ -3210,8 +3210,8 @@ std::expected<FactsMap, std::string> ClangFactsSource::collect() {
                   "the analysed sources, so it has no effect (STN-4)");
   }
   if (linkNames) {
-    stackGraph.clear();
-    for (UnitNotes& n : namesPerFile) mergeStackGraph(stackGraph, std::move(n.stackGraph));
+    linkGraph_.clear();
+    for (UnitNotes& n : namesPerFile) mergeStackGraph(linkGraph_, std::move(n.stackGraph));
   }
   if (forDelivery) {
     symbols.clear();

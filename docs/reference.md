@@ -135,6 +135,22 @@ after a proof event line per Silver proof as it finishes.
 `--dump-loan-summary=<function>` prints the loan summary of that function
 and of the lambdas in it to stderr ([stone_model.md](stone_model.md#own-code)).
 
+`--stack-usage=<dir>` reads the `.su` files that clang's `-fstack-usage`
+wrote for a build of the same sources (any depth under `<dir>`), and puts
+under each Silver, Gold or Diamond verdict a line
+`stack <= B bytes (frames from <dir>)`: the stack one call uses, its frame
+and everything below it, recursion counted at the depth its proof
+unrolled (SLV-250 to SLV-253). Otherwise the line is
+`stack unknown (<reason>)`: an indirect call, a callee without a body or a
+stack size, a dynamic frame, recursion without a proved depth. A
+function the build inlined everywhere counts 0, as an assumption the
+verdict names. Library functions without a body and the routines the
+compiler inserts need sizes from `--stack-summary=<file>`, with lines
+`stack <name> <bytes>` and `inserted <bytes>`; Pork has none built in
+yet, so without an `inserted` line every bound is unknown. The frames
+are those of the build that wrote them: build with the flags and
+optimisation you ship. GCC's `.su` form is refused.
+
 Diagnostics and broken requirements go to stderr.
 
 **Exit status:** 0 when no requirement is broken, 1 when at least one is

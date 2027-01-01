@@ -33,6 +33,8 @@ class HuntFirstProver : public IProver {
   unsigned memoryLimitMB() const override { return rest_.memoryLimitMB(); }
   std::optional<ProofResult> saved(const std::string& program) override { return rest_.saved(program); }
   std::string noteFor(const std::string& program) const override;
+  // A proof (no failure) always comes from the rest.
+  unsigned proofRounds(const std::string& program) const override { return rest_.proofRounds(program); }
   std::optional<std::vector<ProgramCheck>> checks(const std::string& program) override {
     return rest_.checks(program);
   }

@@ -56,6 +56,7 @@
 #include <llvm/Support/raw_ostream.h>
 
 #include <algorithm>
+#include <sstream>
 #include <array>
 #include <expected>
 #include <format>
@@ -294,6 +295,16 @@ llvm::cl::opt<std::string> loansOpt(
 llvm::cl::opt<std::string> summariesFile(
     "summaries",
     llvm::cl::desc("Extra or overriding std summaries for the loan model (format: core/LoanSummaries.hpp)"),
+    llvm::cl::value_desc("file"), llvm::cl::cat(category));
+llvm::cl::opt<std::string> stackUsageDir(
+    "stack-usage",
+    llvm::cl::desc("Bound the stack of each Silver function from the frame sizes that clang's -fstack-usage wrote "
+                   "in .su files under <dir> (SLV-250 to SLV-253)"),
+    llvm::cl::value_desc("dir"), llvm::cl::cat(category));
+llvm::cl::opt<std::string> stackSummaryFile(
+    "stack-summary",
+    llvm::cl::desc("Stack summary data added to summaries/stack.txt, overriding its lines (SLV-251); needs "
+                   "--stack-usage"),
     llvm::cl::value_desc("file"), llvm::cl::cat(category));
 llvm::cl::list<std::string> onlyDirs(
     "only", llvm::cl::desc("Report (and prove) only functions in files under <dir>; repeatable"),
@@ -1180,7 +1191,50 @@ struct RunInputs {
   // SLV-249: the receipts' functions with a proved declared exit (USR -> type).
   std::map<std::string, std::string> receiptExits;
   std::optional<pork::ReceiptOut> receiptOutData;
+  pork::StackOptions stack;
 };
+
+// SLV-250, SLV-251: the frames under --stack-usage and the stack summary
+// data. An error is a message that stops the analysis.
+std::optional<std::string> loadStackInputs(pork::StackOptions& stack) {
+  if (stackUsageDir.empty()) {
+    if (!stackSummaryFile.empty()) return "--stack-summary needs --stack-usage";
+    return std::nullopt;
+  }
+  const std::string& dir = stackUsageDir;
+  if (!llvm::sys::fs::is_directory(dir)) return "--stack-usage " + dir + ": not a directory";
+  std::vector<std::string> files;
+  std::error_code ec;
+  for (llvm::sys::fs::recursive_directory_iterator it(dir, ec), end; it != end && !ec; it.increment(ec))
+    if (llvm::StringRef(it->path()).ends_with(".su") && it->type() != llvm::sys::fs::file_type::directory_file)
+      files.push_back(it->path());
+  if (ec) return "--stack-usage " + dir + ": " + ec.message();
+  if (files.empty()) return "--stack-usage " + dir + ": no .su file";
+  std::ranges::sort(files);
+  auto read = [](const std::string& file) -> std::optional<std::string> {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return std::nullopt;
+    std::ostringstream text;
+    text << in.rdbuf();
+    return text.str();
+  };
+  for (const std::string& file : files) {
+    auto text = read(file);
+    if (!text) return "--stack-usage " + dir + ": cannot read " + file;
+    if (auto e = pork::addStackUsage(stack.frames, *text, file))
+      return e->file + ":" + std::to_string(e->line) + ": " + e->message;
+  }
+  if (auto e = pork::addStackSummary(stack.summary, pork::builtinStackSummaryText(), "summaries/stack.txt"))
+    return e->file + ":" + std::to_string(e->line) + ": " + e->message;
+  if (!stackSummaryFile.empty()) {
+    auto text = read(stackSummaryFile);
+    if (!text) return "--stack-summary " + stackSummaryFile + ": cannot read the file";
+    if (auto e = pork::addStackSummary(stack.summary, *text, stackSummaryFile))
+      return e->file + ":" + std::to_string(e->line) + ": " + e->message;
+  }
+  stack.dir = dir;
+  return std::nullopt;
+}
 
 bool prepareRunInputs(RunInputs& inputs, const std::string& fatal) {
   inputs.loans.allReasons = !reasonsOut.empty();
@@ -1196,6 +1250,11 @@ bool prepareRunInputs(RunInputs& inputs, const std::string& fatal) {
     inputs.loans.summaries = std::move(*lib);
   } else {
     llvm::errs() << fatal << lib.error() << '\n';
+    return false;
+  }
+
+  if (auto e = loadStackInputs(inputs.stack)) {
+    llvm::errs() << fatal << *e << '\n';
     return false;
   }
 
@@ -1327,6 +1386,7 @@ struct AnalysisRun {
   pork::shield::Run* delivery;
   const pork::esbmc_cpp::ProofCache& standaloneProofs;
   const std::function<void(const pork::FunctionFacts&)>& observer;
+  const pork::StackOptions& stack;
 
   int runStoneOrNative(const pork::StandaloneProof& independent);
   int runSilver(const pork::AdditionalProof& additional, const std::optional<pork::StandaloneRacer>& nativeParticipant);
@@ -1335,7 +1395,8 @@ struct AnalysisRun {
 int AnalysisRun::runStoneOrNative(const pork::StandaloneProof& independent) {
   std::string json;
   int rc = pork::analyse(source, trust, report, nullptr, 1, only, pork::OracleMode::off, flowOpt, !noWarnings, silverFunctions,
-                         reasonsOut.empty() ? nullptr : &json, receiptPtr, 0, {}, observer, {}, independent);
+                         reasonsOut.empty() ? nullptr : &json, receiptPtr, 0, {}, observer, {}, independent, false,
+                         stack);
   printStandaloneSummary(standaloneProofs, options);
   report.finish();
   return writeReceiptFile(writeVerdicts(writeReasons(rc, json), verdictsFile), receiptPtr);
@@ -1741,7 +1802,7 @@ int AnalysisRun::runSilver(const pork::AdditionalProof& additional,
     std::string json;
     int rc = pork::analyse(source, trust, report, &prover, jobs, only, oracleMode(), flowOpt, !noWarnings,
                            silverFunctions, reasonsOut.empty() ? nullptr : &json, receiptPtr, silverBudget, {}, {}, {},
-                           {}, silverViaEquivalentOpt);
+                           {}, silverViaEquivalentOpt, stack);
     evaSummary();
     report.finish();
     return writeReceiptFile(writeVerdicts(writeReasons(rc, json), verdictsFile), receiptPtr, contractHashes,
@@ -1767,7 +1828,7 @@ int AnalysisRun::runSilver(const pork::AdditionalProof& additional,
   std::string json;
   int rc = pork::analyse(source, trust, report, &cached, jobs, only, oracleMode(), flowOpt, !noWarnings,
                          silverFunctions, reasonsOut.empty() ? nullptr : &json, receiptPtr, silverBudget, race, observer, additional,
-                         {}, silverViaEquivalentOpt);
+                         {}, silverViaEquivalentOpt, stack);
   evaSummary();
   if (!options.aiOutput) {
     if (gate && gate->racing && (cached.hits() + cached.misses())) llvm::errs() << "pork: silver: shared prechecks\n";
@@ -1834,6 +1895,22 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
                                           : std::nullopt,
                                 std::move(inputs.loans), analysisJobs());
   source.stoneStrict = stoneStrict;
+  source.linkNames = !inputs.stack.dir.empty();
+  // SLV-251: Z is 0 only when every unit is built without the red zone.
+  if (source.linkNames) {
+    bool noRedZone = !parser->getSourcePathList().empty();
+    for (const std::string& file : parser->getSourcePathList()) {
+      auto commands = parser->getCompilations().getCompileCommands(file);
+      if (commands.empty()) noRedZone = false;
+      for (const auto& command : commands) {
+        // The last of -mred-zone and -mno-red-zone decides.
+        auto last = std::ranges::find_if(command.CommandLine.rbegin(), command.CommandLine.rend(),
+                                         [](const std::string& a) { return a == "-mred-zone" || a == "-mno-red-zone"; });
+        if (last == command.CommandLine.rend() || *last != "-mno-red-zone") noRedZone = false;
+      }
+    }
+    if (noRedZone) inputs.stack.target.redZone = 0;
+  }
   // Resolve Clang's colour setting after TOML and response files too.
   if (options.colorOpt != "auto" || !colorAllowed) source.forceDiagnosticColor = colorAllowed;
   std::vector<std::string> only;
@@ -2031,7 +2108,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
         }};
   }
   AnalysisRun analysis{source, trust, report, only, inputs.receipts, receiptPtr, verdictsFile, options, mode,
-                       contractsDirs, fatal, argv[0], delivery, standaloneProofs, observer};
+                       contractsDirs, fatal, argv[0], delivery, standaloneProofs, observer, inputs.stack};
   if (!silverOpt || mode.standalone) return analysis.runStoneOrNative(independent);
   return analysis.runSilver(additional, nativeParticipant);
 }

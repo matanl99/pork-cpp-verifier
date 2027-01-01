@@ -49,6 +49,9 @@ class WithEvaProver : public IProver {
   unsigned conflictLimit() const override { return other_.conflictLimit(); }
   unsigned memoryLimitMB() const override { return other_.memoryLimitMB(); }
   std::string noteFor(const std::string& program) const override { return other_.noteFor(program); }
+  // Eva gives up on a recursion without a specification, so a program with
+  // one is never Eva's proof: its rounds are the other prover's.
+  unsigned proofRounds(const std::string& program) const override { return other_.proofRounds(program); }
   std::optional<std::vector<ProgramCheck>> checks(const std::string& program) override {
     return other_.checks(program);
   }

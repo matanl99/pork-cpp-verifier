@@ -5206,14 +5206,14 @@ take, or a guard reading a field of type std::string, is rejected.
 
 == Stack bound ==
 
-Planned. With --stack-usage, a Silver, Gold or Diamond verdict carries a
+With --stack-usage, a Silver, Gold or Diamond verdict carries a
 bound on the stack that one call of the function uses. The bound is
 reported information, not a condition of the level: an unknown bound keeps
 the verdict. Without --stack-usage nothing in this section applies and
 every verdict and output is unchanged.
 
-SLV-250  Frame sizes from the compiler (--stack-usage)
-Planned. With --stack-usage=DIR, Pork shall read every file ending in .su
+SLV-250  Frame sizes from the compiler (--stack-usage)  [test: StackUsage.ReadsClangsForm, StackUsage.LargestSizeAndDynamicDominates, StackUsage.OtherFormsNameTheLine, StackUsage.ReadsUtf8Names]
+With --stack-usage=DIR, Pork shall read every file ending in .su
 under DIR, recursively, in the form clang's -fstack-usage writes: one line
 per emitted function, `<file>:<line>:<name><TAB><bytes><TAB><qualifier>`,
 without a column, where name is the mangled name (the plain name for a C
@@ -5235,12 +5235,13 @@ optimisation. Pork does not check that they match the analysed
 configuration, or that DIR holds the files of every unit: a missing frame
 is treated as SLV-251 (b) says, as an assumption, and the verdict shows DIR.
 
-SLV-251  The stack bound of a function
-Planned. The bound of F is the stack that a call of F uses from F's entry
+SLV-251  The stack bound of a function  [test: StackUsage.BoundsOfTheSpecExamples, StackUsage.AssumptionsAndUnknowns, StackGraph.CaptureInitializersRunWhereTheLambdaStands, StackGraph.ContractMarkersAreNoCalls]
+The bound of F is the stack that a call of F uses from F's entry
 until it returns: F's frame and everything below it, but not the return
 address of the call into F, which belongs to the caller. With R the size of
 a return address (8 bytes on x86-64), Z the red zone of the target (128
-bytes on x86-64 System V, 0 with -mno-red-zone), and I the compiler-
+bytes on x86-64 System V; 0 when every analysed unit's command has
+-mno-red-zone as the last of -mred-zone and -mno-red-zone), and I the compiler-
 inserted call bound below:
 
     bound(F) = frame(F) + max(Z, R + I, max over calls c of F: R + bound(c))
@@ -5271,7 +5272,18 @@ the line `inserted <bytes>` of the stack summary data, with the assumption
 `assuming compiler-inserted calls use <= <bytes>`. One value covers every
 inserted routine; entries for named functions do not supply it. Without
 an `inserted` line every bound is unknown (`no bound for compiler-inserted
-calls`).
+calls`). The built-in data has no line yet: a user gives the sizes for
+their libc and flags with --stack-summary=FILE, in the same form, whose
+lines add to the built-in ones and replace a line for the same name or an
+`inserted` line. `#` starts a comment to the end of the line, and a line
+with nothing else is skipped. A line of another form stops the
+analysis with exit code 2 and a message naming the file and line;
+--stack-summary without --stack-usage stops it the same way.
+Pork's contract markers (PORK_PRE, PORK_POST and the others) are calls only
+in the analysis; the build that wrote the frames has them, with their
+arguments, as unevaluated operands, so they are no calls here. A lambda's
+capture initializers run in the function that builds the closure; its
+body is the call operator's own node.
 When any term of the maximum is unknown, bound(F) is unknown: the largest
 path cannot be chosen. The reason shall be the first unknown found in a
 depth-first walk of F's calls in source order (file, line, column), the
@@ -5283,8 +5295,8 @@ unsigned 64 bits; a result that does not fit makes the bound unknown
 An inlined callee is counted both in its caller's frame and as its own
 call: the bound is larger than the use but never smaller.
 
-SLV-252  Recursion in the bound
-Planned. Recursion is grouped by the strongly connected components of the
+SLV-252  Recursion in the bound  [test: StackUsage.MutualRecursionAndOverflow]
+Recursion is grouped by the strongly connected components of the
 call graph: a component C is a largest set of functions that each reach
 every other by calls, with at least one call inside it (a function calling
 itself is one). Overlapping cycles are one component, with one set of
@@ -5314,7 +5326,7 @@ The depth holds for the inputs the proof covers (the preconditions,
 those inputs only, and its stack line says so.
 
 SLV-253  Reporting the bound
-Planned. With --stack-usage, each Silver, Gold and Diamond verdict in the
+With --stack-usage, each Silver, Gold and Diamond verdict in the
 text report shall have a line `stack <= B bytes (frames from DIR)`, with
 the assumptions of SLV-251 and SLV-252 among the verdict's assumptions, or
 `stack unknown (<reason>)` with the reason of SLV-251. A verdict below

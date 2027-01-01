@@ -133,6 +133,10 @@ AssumptionKind assumptionKind(std::string_view a) {
   if (a.starts_with(kContractOf) && isName(a.substr(kContractOf.size()))) return AssumptionKind::contract;
   if (a.starts_with("input ") || a.starts_with("output ") || a.starts_with("filesystem: ")) return AssumptionKind::io;
   if (a.starts_with("loop at line ") && a.ends_with(" iterations")) return AssumptionKind::derived;
+  // SLV-251: what the stack summary data and the frames of a build give.
+  if (a.starts_with("stack of ") || a.starts_with("compiler-inserted calls use <= ") ||
+      (a.find(" has every frame (no frame for ") != std::string_view::npos && a.ends_with(")")))
+    return AssumptionKind::trusted;
   if (std::size_t p = a.find(" size <= "); p != std::string_view::npos) {
     std::string_view limit = a.substr(p + 9);
     return limit.starts_with("PTRDIFF_MAX / element size") ? AssumptionKind::derived : AssumptionKind::bound;

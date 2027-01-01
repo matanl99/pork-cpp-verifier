@@ -1,6 +1,7 @@
 #include "StackGraph.hpp"
 
 #include "LocalCheck.hpp"
+#include "PorkHeader.hpp"
 
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/DeclCXX.h>
@@ -68,6 +69,14 @@ class Graph {
   StackGraph graph_;
 };
 
+bool contractCall(const FunctionDecl& fd) {
+  using A = Annotation;
+  for (A a : {A::pre, A::throwsIf, A::provedFor, A::proofValue, A::post, A::unchanged, A::old, A::depends,
+              A::dependsResult, A::loopInvariant})
+    if (hasAnnotation(fd, a)) return true;
+  return false;
+}
+
 // The calls in one body. A lambda's body is its call operator's, a node of
 // its own; the call of the lambda is a call of that operator.
 class Calls : public DynamicRecursiveASTVisitor {
@@ -89,6 +98,13 @@ class Calls : public DynamicRecursiveASTVisitor {
   bool TraverseCXXRecordDecl(CXXRecordDecl*) override { return true; }
   bool TraverseUnaryExprOrTypeTraitExpr(UnaryExprOrTypeTraitExpr*) override { return true; }
   bool TraverseCXXNoexceptExpr(CXXNoexceptExpr*) override { return true; }
+  // Pork's contract markers (PORK_PRE, PORK_POST, ...) are calls only
+  // under PORK_ANALYSIS: the build that wrote the frames has them, their
+  // arguments too, as unevaluated operands.
+  bool TraverseCallExpr(CallExpr* e) override {
+    if (const FunctionDecl* callee = e->getDirectCallee(); callee != nullptr && contractCall(*callee)) return true;
+    return DynamicRecursiveASTVisitor::TraverseCallExpr(e);
+  }
 
   bool VisitCallExpr(CallExpr* e) override {
     const FunctionDecl* callee = e->getDirectCallee();

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Facts.hpp"
+#include "StackUsage.hpp"
 
 #include <cstddef>
 #include <expected>
@@ -25,6 +26,9 @@ class IFactsSource {
   // PORK_ANALYSIS (STN-128), sorterade. Då gäller trust-filen inte för
   // funktioner som deklareras i projektet.
   virtual std::vector<std::string> hiddenCode() const { return {}; }
+  // After collect(), when the source was asked for linker names: the
+  // link-level call graph of every unit (SLV-251), else nullptr.
+  virtual const StackGraph* stackGraph() const { return nullptr; }
   // Efter collect(): varningar om trust-filen (STN-4: `type X` som inte
   // namnger någon bibliotekstyp i de analyserade källorna), sorterade.
   virtual std::vector<std::string> trustWarnings() const { return {}; }
@@ -219,6 +223,15 @@ class IProver {
   virtual std::string noteFor(const std::string& program) const {
     (void)program;
     return {};
+  }
+
+  // SLV-252: an upper bound on the rounds of the run that proved the
+  // program (no failure), with unwinding assertions, so that no recursion
+  // in it is deeper; 0 when this prover can prove without unwinding (it
+  // gives no depth). Read after prove() for the same program.
+  virtual unsigned proofRounds(const std::string& program) const {
+    (void)program;
+    return 0;
   }
 
   // SLV-150: the checks the program holds, without proving any of them, for

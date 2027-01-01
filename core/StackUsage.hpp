@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -69,5 +70,41 @@ using StackGraph = std::map<std::string, StackNode>;
 // same inline body in two units has the same calls); a declaration alone
 // adds a node that is not defined.
 void mergeStackGraph(StackGraph& into, StackGraph&& unit);
+
+// SLV-251: the stack summary data: `stack <name> <bytes>` for a function
+// without a definition (by a linker name, or the plain name of a C
+// function), `inserted <bytes>` for the routines the compiler inserts. A
+// # starts a comment to the end of the line; a line with only spaces or a
+// comment is skipped.
+struct StackSummary {
+  std::map<std::string, std::uint64_t, std::less<>> sizes;
+  std::optional<std::uint64_t> inserted;
+};
+std::optional<StackUsageError> addStackSummary(StackSummary& summary, std::string_view text, const std::string& file);
+// summaries/stack.txt, built into the binary.
+std::string_view builtinStackSummaryText();
+
+// R and Z of SLV-251 (x86-64 System V).
+struct StackTarget {
+  std::uint64_t returnAddress = 8;
+  std::uint64_t redZone = 128;
+};
+
+// SLV-253: a bound in bytes, or why there is none; the assumptions it rests
+// on (without `assuming `).
+struct StackBound {
+  std::optional<std::uint64_t> bytes;
+  std::string unknown;
+  std::set<std::string> assumptions;
+  bool operator==(const StackBound&) const = default;
+};
+
+// SLV-251, SLV-252: the bound of each root (usr). rounds: the proved rounds
+// of each Silver function (Verdict::proofRounds); absent or 0 is no proved
+// depth. dir names the frames in the assumption about missing ones.
+std::map<std::string, StackBound> stackBounds(const StackGraph& graph, const StackFrames& frames,
+                                              const std::map<std::string, unsigned>& rounds,
+                                              const StackSummary& summary, StackTarget target,
+                                              const std::vector<std::string>& roots, const std::string& dir);
 
 }  // namespace pork

@@ -51,6 +51,7 @@ class FuzzReachProver : public IProver {
   ProofResult prove(const std::string& program) override;
   std::string configuration() const override;
   unsigned timeoutSeconds() const override { return other_.timeoutSeconds(); }
+  unsigned proofRounds(const std::string& program) const override { return other_.proofRounds(program); }
   unsigned conflictLimit() const override { return other_.conflictLimit(); }
   unsigned memoryLimitMB() const override { return other_.memoryLimitMB(); }
   std::string noteFor(const std::string& program) const override { return other_.noteFor(program); }

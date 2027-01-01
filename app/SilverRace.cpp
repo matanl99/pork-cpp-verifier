@@ -74,6 +74,11 @@ class Participant final : public IProver {
     auto note = common_.prover.noteFor(p);
     return note.empty() ? solver_.noteFor(p) : note;
   }
+  // The shared prover and the solver unroll alike; take the larger.
+  unsigned proofRounds(const std::string& p) const override {
+    unsigned a = common_.prover.proofRounds(p), b = solver_.proofRounds(p);
+    return a == 0 || b == 0 ? 0 : std::max(a, b);
+  }
   std::optional<std::vector<ProgramCheck>> checks(const std::string& p) override {
     ProofBudget::Scope scope(common_.budget);
     if (common_.stop || ProofBudget::expired()) return std::nullopt;

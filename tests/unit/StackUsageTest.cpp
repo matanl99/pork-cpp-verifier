@@ -119,3 +119,157 @@ TEST(StackUsage, GraphsMergeOverUnits) {
   EXPECT_TRUE(all.at("c:@F@g#").calls[0].usr.empty());  // an indirect call
   EXPECT_EQ(all.at("c:@F@g#").linkNames, std::vector<std::string>{"_Z1gv"});
 }
+
+namespace {
+
+pork::StackNode body(std::string name, std::string link, std::vector<pork::StackCall> calls = {}) {
+  return pork::StackNode{std::move(name), {std::move(link)}, true, std::move(calls)};
+}
+pork::StackCall to(std::string usr, unsigned line = 1) { return pork::StackCall{std::move(usr), "a.cpp", line, 1}; }
+
+}  // namespace
+
+// SLV-251, SLV-252: the examples of the spec (R = 8, Z = 128, inserted 64).
+TEST(StackUsage, BoundsOfTheSpecExamples) {
+  pork::StackGraph g;
+  g["leaf"] = body("leaf", "_Z4leafi");
+  g["mid"] = body("mid", "_Z3midi", {to("leaf")});
+  g["rec"] = body("rec", "_Z3reci", {to("rec")});
+  StackFrames frames;
+  ASSERT_FALSE(addStackUsage(frames, "a.cpp:1:_Z4leafi\t264\tstatic\na.cpp:2:_Z3midi\t264\tstatic\n"
+                                     "a.cpp:3:_Z3reci\t136\tstatic\n", "a.su"));
+  pork::StackSummary summary;
+  ASSERT_FALSE(pork::addStackSummary(summary, "# test\ninserted 64\n", "stack.txt"));
+  auto b = pork::stackBounds(g, frames, {{"rec", 13}}, summary, {}, {"leaf", "mid", "rec"}, "DIR");
+  EXPECT_EQ(b.at("leaf").bytes, 392U);
+  EXPECT_EQ(b.at("mid").bytes, 664U);
+  EXPECT_EQ(b.at("rec").bytes, 2000U);
+  EXPECT_TRUE(b.at("mid").assumptions.contains("compiler-inserted calls use <= 64"));
+
+  // The same proof with the -O2 frame of 0: 13 * 8 + 128.
+  StackFrames o2;
+  ASSERT_FALSE(addStackUsage(o2, "a.cpp:3:_Z3reci\t0\tstatic\n", "a.su"));
+  EXPECT_EQ(pork::stackBounds(g, o2, {{"rec", 13}}, summary, {}, {"rec"}, "DIR").at("rec").bytes, 232U);
+}
+
+// Missing frames, summaries for functions without a body, and every kind of
+// unknown, with the first one in source order as the reason.
+TEST(StackUsage, AssumptionsAndUnknowns) {
+  pork::StackGraph g;
+  g["top"] = body("top", "_Z3topv", {to("inl", 1), to("memchr", 2)});
+  g["inl"] = body("inl", "_Z3inlv");
+  g["memchr"] = pork::StackNode{"memchr", {"memchr"}, false, {}};
+  g["ind"] = body("ind", "_Z3indv", {pork::StackCall{"", "a.cpp", 7, 3}, to("memchr", 8)});
+  g["rec"] = body("rec", "_Z3recv", {to("rec")});
+  g["gone"] = body("gone", "_Z4gonev");
+  g["dyn"] = body("dyn", "_Z3dynv");
+  StackFrames frames;
+  ASSERT_FALSE(addStackUsage(frames,
+                             "a.cpp:1:_Z3topv\t32\tstatic\na.cpp:2:_Z3indv\t8\tstatic\n"
+                             "a.cpp:3:_Z3recv\t16\tstatic\na.cpp:4:_Z3dynv\t8\tdynamic\n",
+                             "a.su"));
+  pork::StackSummary summary;
+  ASSERT_FALSE(pork::addStackSummary(summary, "inserted 0\nstack memchr 64\n", "stack.txt"));
+  auto b = pork::stackBounds(g, frames, {}, summary, {}, {"top", "ind", "rec", "gone", "dyn"}, "DIR");
+  // top: 32 + max(128, 8 + 0, 8 + (0 + 128), 8 + 64) = 168.
+  EXPECT_EQ(b.at("top").bytes, 168U);
+  EXPECT_TRUE(b.at("top").assumptions.contains("DIR has every frame (no frame for inl)"));
+  EXPECT_TRUE(b.at("top").assumptions.contains("stack of memchr <= 64"));
+  EXPECT_EQ(b.at("ind").unknown, "indirect call at a.cpp:7");
+  EXPECT_TRUE(b.at("ind").assumptions.empty());
+  EXPECT_EQ(b.at("rec").unknown, "recursion in rec has no proved depth");
+  EXPECT_EQ(b.at("gone").unknown, "no frame for gone");
+  EXPECT_EQ(b.at("dyn").unknown, "frame of dyn is not static");
+
+  // Depth first in source order: inl (line 1) is reached before memchr.
+  pork::StackSummary onlyInserted;
+  ASSERT_FALSE(pork::addStackSummary(onlyInserted, "inserted 0\n", "stack.txt"));
+  EXPECT_EQ(pork::stackBounds(g, frames, {}, onlyInserted, {}, {"top"}, "DIR").at("top").unknown,
+            "memchr has no frame size");
+  pork::StackSummary noInserted;
+  ASSERT_FALSE(pork::addStackSummary(noInserted, "stack memchr 64\n", "stack.txt"));
+  EXPECT_EQ(pork::stackBounds(g, frames, {}, noInserted, {}, {"top"}, "DIR").at("top").unknown,
+            "no bound for compiler-inserted calls");
+  EXPECT_TRUE(pork::addStackSummary(noInserted, "stack memchr\n", "stack.txt"));
+}
+
+// A cycle of two functions is one component: each counts its own rounds;
+// the call leaving it is added once. Overflow is unknown.
+TEST(StackUsage, MutualRecursionAndOverflow) {
+  pork::StackGraph g;
+  g["f"] = body("f", "_Z1fv", {to("g", 1)});
+  g["g"] = body("g", "_Z1gv", {to("f", 2), to("h", 3)});
+  g["h"] = body("h", "_Z1hv");
+  StackFrames frames;
+  ASSERT_FALSE(addStackUsage(frames, "a.cpp:1:_Z1fv\t8\tstatic\na.cpp:2:_Z1gv\t24\tstatic\na.cpp:3:_Z1hv\t200\tstatic\n",
+                             "a.su"));
+  pork::StackSummary summary;
+  ASSERT_FALSE(pork::addStackSummary(summary, "inserted 0\n", "stack.txt"));
+  // 3 * (8 + 8) + 4 * (24 + 8) + max(128, 8, 8 + 200 + 128) = 48 + 128 + 336.
+  auto b = pork::stackBounds(g, frames, {{"f", 3}, {"g", 4}}, summary, {}, {"f", "g"}, "DIR");
+  EXPECT_EQ(b.at("f").bytes, 512U);
+  EXPECT_EQ(b.at("g").bytes, 512U);
+  EXPECT_EQ(pork::stackBounds(g, frames, {{"f", 3}}, summary, {}, {"f"}, "DIR").at("f").unknown,
+            "recursion in g has no proved depth");
+
+  StackFrames huge;
+  ASSERT_FALSE(addStackUsage(huge, "a.cpp:1:_Z1fv\t18446744073709551615\tstatic\n", "a.su"));
+  pork::StackGraph one;
+  one["f"] = body("f", "_Z1fv");
+  EXPECT_EQ(pork::stackBounds(one, huge, {}, summary, {}, {"f"}, "DIR").at("f").unknown, "bound too large");
+}
+
+// Every overflow says so: a summary size plus the return address, and a
+// component's sum whose terms fit.
+TEST(StackUsage, OverflowKeepsItsReason) {
+  pork::StackSummary summary;
+  ASSERT_FALSE(pork::addStackSummary(summary, "inserted 64\nstack lib 18446744073709551615\n", "stack.txt"));
+  pork::StackGraph g;
+  g["a"] = body("a", "_Z1av", {to("lib")});
+  g["lib"] = pork::StackNode{"lib", {"lib"}, false, {}};
+  StackFrames frames;
+  ASSERT_FALSE(addStackUsage(frames, "a.cpp:1:_Z1av\t16\tstatic\n", "a.su"));
+  auto b = pork::stackBounds(g, frames, {}, summary, {}, {"a"}, "DIR");
+  EXPECT_EQ(b.at("a").bytes, std::nullopt);
+  EXPECT_EQ(b.at("a").unknown, "bound too large");
+  // The control: 16 + max(128, 72, 8 + 156) = 180.
+  pork::StackSummary small;
+  ASSERT_FALSE(pork::addStackSummary(small, "inserted 64\nstack lib 156\n", "stack.txt"));
+  EXPECT_EQ(pork::stackBounds(g, frames, {}, small, {}, {"a"}, "DIR").at("a").bytes, 180U);
+
+  pork::StackGraph cycle;
+  cycle["a"] = body("a", "_Z1av", {to("b")});
+  cycle["b"] = body("b", "_Z1bv", {to("a")});
+  StackFrames halves;
+  ASSERT_FALSE(addStackUsage(halves, "a.cpp:1:_Z1av\t9223372036854775807\tstatic\na.cpp:2:_Z1bv\t9223372036854775807\tstatic\n",
+                             "a.su"));
+  auto c = pork::stackBounds(cycle, halves, {{"a", 1}, {"b", 1}}, summary, {}, {"a", "b"}, "DIR");
+  EXPECT_EQ(c.at("a").unknown, "bound too large");
+  EXPECT_EQ(c.at("b").unknown, "bound too large");
+}
+
+// The first unknown starts from the reported function, whatever the order
+// of the roots asked for.
+TEST(StackUsage, ReasonStartsFromEachRoot) {
+  pork::StackGraph g;
+  g["a"] = body("a", "_Z1av", {pork::StackCall{"", "demo.cpp", 1, 3}, pork::StackCall{"b", "demo.cpp", 2, 3}});
+  g["b"] = body("b", "_Z1bv", {pork::StackCall{"", "demo.cpp", 4, 3}, pork::StackCall{"a", "demo.cpp", 5, 3}});
+  StackFrames frames;
+  ASSERT_FALSE(addStackUsage(frames, "demo.cpp:1:_Z1av\t16\tstatic\ndemo.cpp:4:_Z1bv\t16\tstatic\n", "demo.su"));
+  pork::StackSummary summary;
+  ASSERT_FALSE(pork::addStackSummary(summary, "inserted 64\n", "stack.txt"));
+  for (const std::vector<std::string>& roots : {std::vector<std::string>{"a", "b"}, std::vector<std::string>{"b", "a"}}) {
+    auto r = pork::stackBounds(g, frames, {{"a", 1}, {"b", 1}}, summary, {}, roots, "DIR");
+    EXPECT_EQ(r.at("a").unknown, "indirect call at demo.cpp:1");
+    EXPECT_EQ(r.at("b").unknown, "indirect call at demo.cpp:4");
+  }
+}
+
+// A # starts a comment anywhere on a line.
+TEST(StackUsage, SummaryCommentsToTheEndOfTheLine) {
+  pork::StackSummary summary;
+  EXPECT_FALSE(pork::addStackSummary(summary, "inserted 64 # normal build\n   \n# only a comment\nstack memchr 32#libc\n",
+                                     "stack.txt"));
+  EXPECT_EQ(summary.inserted, 64U);
+  EXPECT_EQ(summary.sizes.at("memchr"), 32U);
+}

@@ -46,6 +46,15 @@ enum ExitCode : int {
 // --flow-oracle (testorakel för --flow, kräver en bevisare).
 enum class OracleMode { off, on, selfTest };
 
+// SLV-250 to SLV-253 (--stack-usage): the frames of one build, the stack
+// summary data and the target. An empty dir is off.
+struct StackOptions {
+  std::string dir;
+  StackFrames frames;
+  StackSummary summary;
+  StackTarget target;
+};
+
 // `silverFunctions` (--silver-function, SLV-100): bevisaren körs bara för
 // funktionerna med de namnen (kvalificerat namn som i rapporten; alla
 // överlagringar och mallinstanser). Ett namn som ingen funktion har är ett fel.
@@ -57,7 +66,8 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report,
             const SilverPortfolio& portfolio = {},
             const std::function<void(const FunctionFacts&)>& observe = {},
             const AdditionalProof& additional = {},
-            const StandaloneProof& standalone = {}, bool silverViaEquivalent = false);
+            const StandaloneProof& standalone = {}, bool silverViaEquivalent = false,
+            const StackOptions& stack = {});
 
 // Namnet utan mallargument: "Box<int>::get" -> "Box::get". Operatorerna <,
 // <<, <= och <=> står kvar.

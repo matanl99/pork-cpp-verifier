@@ -3,6 +3,9 @@
 #include "Ports.hpp"
 
 #include <atomic>
+#include <mutex>
+#include <set>
+#include <string>
 
 namespace pork {
 
@@ -21,6 +24,11 @@ class Prepass : public IProver {
   unsigned memoryLimitMB() const override { return rest_.memoryLimitMB(); }
   std::optional<ProofResult> saved(const std::string& p) override { return rest_.saved(p); }
   std::string noteFor(const std::string& p) const override { return rest_.noteFor(p); }
+  // A program the interval pass proved has no unrolled depth.
+  unsigned proofRounds(const std::string& p) const override {
+    std::lock_guard lock(intervalMutex_);
+    return byIntervals_.contains(p) ? 0 : rest_.proofRounds(p);
+  }
   std::optional<std::vector<ProgramCheck>> checks(const std::string& p) override { return rest_.checks(p); }
 
   std::atomic<unsigned> confirmed{}, proved{}, forwarded{}, probes{};
@@ -29,5 +37,7 @@ class Prepass : public IProver {
   std::string mode_;
   IProver* probe_;
   IProver& rest_;
+  mutable std::mutex intervalMutex_;
+  std::set<std::string> byIntervals_;  // programs the interval pass proved
 };
 }  // namespace pork

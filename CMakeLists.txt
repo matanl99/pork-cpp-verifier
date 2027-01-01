@@ -28,6 +28,10 @@ configure_file(summaries/std.txt ${CMAKE_CURRENT_BINARY_DIR}/generated/std.txt C
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/summaries/std.txt PORK_STD_SUMMARIES)
 configure_file(core/StdSummaries.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/StdSummaries.cpp @ONLY)
 
+# summaries/stack.txt is built into the binary (SLV-251, the stack summary data).
+configure_file(summaries/stack.txt ${CMAKE_CURRENT_BINARY_DIR}/generated/stack.txt COPYONLY)
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/summaries/stack.txt PORK_STACK_SUMMARY)
+configure_file(core/StackSummary.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/StackSummary.cpp @ONLY)
 add_library(pork_core STATIC
   core/Classify.cpp
   core/Stone.cpp
@@ -45,6 +49,7 @@ add_library(pork_core STATIC
   core/Assumptions.cpp
   core/Receipt.cpp
   core/StackUsage.cpp
+  ${CMAKE_CURRENT_BINARY_DIR}/generated/StackSummary.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/generated/StdSummaries.cpp)
 target_include_directories(pork_core PUBLIC core)
 target_compile_options(pork_core PRIVATE ${PORK_WARNINGS})
@@ -376,6 +381,7 @@ gtest_discover_tests(pork_unit_tests)
 add_executable(pork_clang_tests tests/clang/FlowBuildTest.cpp tests/clang/LibraryOriginTest.cpp
   tests/clang/TranslationHarnessTest.cpp tests/clang/StackGraphTest.cpp)
 target_link_libraries(pork_clang_tests PRIVATE pork_clang GTest::gtest_main)
+target_compile_definitions(pork_clang_tests PRIVATE PORK_INCLUDE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/include")
 add_dependencies(pork_clang_tests exit_plans)
 gtest_discover_tests(pork_clang_tests)
 add_test(NAME throw_tables COMMAND Python3::Interpreter -I

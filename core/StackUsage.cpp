@@ -107,4 +107,243 @@ void mergeStackGraph(StackGraph& into, StackGraph&& unit) {
   }
 }
 
+std::optional<StackUsageError> addStackSummary(StackSummary& summary, std::string_view text, const std::string& file) {
+  unsigned number = 0;
+  auto size = [](std::string_view n, std::uint64_t& out) {
+    if (!digits(n)) return false;
+    auto [end, ec] = std::from_chars(n.data(), n.data() + n.size(), out);
+    return ec == std::errc{} && end == n.data() + n.size();
+  };
+  while (!text.empty()) {
+    std::size_t eol = text.find('\n');
+    std::string_view line = text.substr(0, eol);
+    text = eol == std::string_view::npos ? std::string_view{} : text.substr(eol + 1);
+    ++number;
+    if (line.ends_with('\r')) line.remove_suffix(1);
+    // A # starts a comment to the end of the line.
+    if (std::size_t hash = line.find('#'); hash != std::string_view::npos) line = line.substr(0, hash);
+    std::vector<std::string_view> words;
+    for (std::size_t at = 0; at < line.size();) {
+      std::size_t end = line.find(' ', at);
+      if (end == std::string_view::npos) end = line.size();
+      if (end > at) words.push_back(line.substr(at, end - at));
+      at = end + 1;
+    }
+    if (words.empty()) continue;
+    std::uint64_t bytes = 0;
+    if (words.size() == 3 && words[0] == "stack" && linkName(words[1]) && size(words[2], bytes)) {
+      summary.sizes[std::string(words[1])] = bytes;
+    } else if (words.size() == 2 && words[0] == "inserted" && size(words[1], bytes)) {
+      summary.inserted = bytes;
+    } else {
+      return StackUsageError{file, number, "not `stack <name> <bytes>` or `inserted <bytes>`"};
+    }
+  }
+  return std::nullopt;
+}
+
+namespace {
+
+// The value of a node or a component: bytes, or the first unknown.
+struct Value {
+  std::optional<std::uint64_t> bytes;
+  std::string unknown;
+  std::set<std::string> assumptions;
+};
+
+class Bounds {
+ public:
+  Bounds(const StackGraph& g, const StackFrames& f, const std::map<std::string, unsigned>& r, const StackSummary& s,
+         StackTarget t, const std::string& dir)
+      : graph_(g), frames_(f), rounds_(r), summary_(s), target_(t), dir_(dir) {}
+
+  // The bound of a root: its own frame must be there (SLV-251 (b)).
+  StackBound root(const std::string& usr) {
+    auto it = graph_.find(usr);
+    if (it == graph_.end() || !it->second.defined) return StackBound{std::nullopt, "no body for the function", {}};
+    if (frameOf(frames_, it->second.linkNames).state == FrameState::missing)
+      return StackBound{std::nullopt, "no frame for " + it->second.name, {}};
+    const Value& v = of(usr);
+    if (!v.bytes) return StackBound{std::nullopt, v.unknown, {}};
+    return StackBound{v.bytes, "", v.assumptions};
+  }
+
+ private:
+  static std::optional<std::uint64_t> add(std::optional<std::uint64_t> a, std::uint64_t b) {
+    std::uint64_t out = 0;
+    if (!a || __builtin_add_overflow(*a, b, &out)) return std::nullopt;
+    return out;
+  }
+  static std::optional<std::uint64_t> mul(std::uint64_t a, std::uint64_t b) {
+    std::uint64_t out = 0;
+    if (__builtin_mul_overflow(a, b, &out)) return std::nullopt;
+    return out;
+  }
+
+  // Tarjan's components over the nodes reachable from usr; each finished
+  // component is evaluated at once (its callees outside it are finished).
+  void visit(const std::string& usr) {
+    index_[usr] = low_[usr] = next_++;
+    stack_.push_back(usr);
+    onStack_.insert(usr);
+    const StackNode& n = graph_.at(usr);
+    if (n.defined)
+      for (const StackCall& c : n.calls) {
+        if (c.usr.empty() || !graph_.contains(c.usr)) continue;
+        if (!index_.contains(c.usr)) {
+          visit(c.usr);
+          low_[usr] = std::min(low_[usr], low_[c.usr]);
+        } else if (onStack_.contains(c.usr)) {
+          low_[usr] = std::min(low_[usr], index_[c.usr]);
+        }
+      }
+    if (low_[usr] != index_[usr]) return;
+    std::vector<std::string> component;
+    for (;;) {
+      std::string w = stack_.back();
+      stack_.pop_back();
+      onStack_.erase(w);
+      component.push_back(w);
+      if (w == usr) break;
+    }
+    std::ranges::sort(component, {}, [&](const std::string& w) { return index_.at(w); });
+    evaluate(component);
+  }
+
+  const Value& of(const std::string& usr) {
+    if (!index_.contains(usr)) visit(usr);
+    return values_.at(usr);
+  }
+
+  // A call leaving a component: R + the callee's value.
+  Value call(const StackCall& c) {
+    if (c.usr.empty()) return Value{std::nullopt, "indirect call at " + c.file + ":" + std::to_string(c.line), {}};
+    const StackNode& callee = graph_.at(c.usr);
+    if (!callee.defined) {
+      for (const std::string& name : callee.linkNames)
+        if (auto it = summary_.sizes.find(name); it != summary_.sizes.end()) {
+          auto bytes = add(it->second, target_.returnAddress);
+          if (!bytes) return Value{std::nullopt, "bound too large", {}};
+          return Value{bytes, "", {"stack of " + name + " <= " + std::to_string(it->second)}};
+        }
+      return Value{std::nullopt, callee.name + " has no frame size", {}};
+    }
+    Value v = values_.at(c.usr);
+    if (v.bytes) {
+      v.bytes = add(v.bytes, target_.returnAddress);
+      if (!v.bytes) v = Value{std::nullopt, "bound too large", {}};
+    }
+    return v;
+  }
+
+  // Why a member of the component has no value of its own making (its
+  // frame, its proved depth), or "".
+  std::string ownReason(const std::string& usr, bool recursive) const {
+    const StackNode& n = graph_.at(usr);
+    if (frameOf(frames_, n.linkNames).state == FrameState::unknown) return "frame of " + n.name + " is not static";
+    if (recursive)
+      if (auto r = rounds_.find(usr); r == rounds_.end() || r->second == 0)
+        return "recursion in " + n.name + " has no proved depth";
+    return {};
+  }
+
+  // SLV-251: the first unknown in a depth-first walk from start, the calls
+  // in source order, the component's own calls walked into; then the
+  // inserted calls; "" when every term is known.
+  std::string firstUnknown(const std::string& start, const std::set<std::string>& inside, bool recursive) {
+    std::set<std::string> seen;
+    std::string found;
+    auto walk = [&](auto&& self, const std::string& usr) -> void {
+      if (!found.empty() || !seen.insert(usr).second) return;
+      found = ownReason(usr, recursive);
+      for (const StackCall& c : graph_.at(usr).calls) {
+        if (!found.empty()) return;
+        if (!c.usr.empty() && inside.contains(c.usr)) self(self, c.usr);
+        else if (Value v = call(c); !v.bytes) found = v.unknown;
+      }
+    };
+    walk(walk, start);
+    if (found.empty() && !summary_.inserted) found = "no bound for compiler-inserted calls";
+    return found;
+  }
+
+  void evaluate(const std::vector<std::string>& component) {
+    std::set<std::string> inside(component.begin(), component.end());
+    bool recursive = component.size() > 1 || std::ranges::any_of(graph_.at(component.front()).calls, [&](const StackCall& c) {
+                       return c.usr == component.front();
+                     });
+    // The sum over the component and the deepest path below it; known is
+    // false when a term is unknown, total empty when the sum overflows.
+    bool known = summary_.inserted.has_value();
+    std::optional<std::uint64_t> total = std::uint64_t{0};
+    std::set<std::string> assumptions;
+    std::uint64_t deepest = target_.redZone;  // max(Z, R + I, the calls leaving)
+    for (const std::string& usr : component) {
+      const StackNode& n = graph_.at(usr);
+      FunctionFrame frame = frameOf(frames_, n.linkNames);
+      if (frame.state == FrameState::unknown) known = false;
+      if (frame.state == FrameState::missing) assumptions.insert(dir_ + " has every frame (no frame for " + n.name + ")");
+      if (recursive) {
+        auto r = rounds_.find(usr);
+        if (r == rounds_.end() || r->second == 0) {
+          known = false;
+        } else {
+          auto times = add(std::optional<std::uint64_t>(frame.bytes), target_.returnAddress);
+          auto part = times ? mul(r->second, *times) : std::nullopt;
+          total = part ? add(total, *part) : std::nullopt;
+        }
+      } else {
+        total = add(total, frame.bytes);
+      }
+      for (const StackCall& c : n.calls) {
+        if (!c.usr.empty() && inside.contains(c.usr)) continue;
+        Value v = call(c);
+        assumptions.insert(v.assumptions.begin(), v.assumptions.end());
+        if (!v.bytes) known = false;
+        else deepest = std::max(deepest, *v.bytes);
+      }
+    }
+    if (summary_.inserted) {
+      assumptions.insert("compiler-inserted calls use <= " + std::to_string(*summary_.inserted));
+      if (auto i = add(*summary_.inserted, target_.returnAddress)) deepest = std::max(deepest, *i);
+      else total = std::nullopt;
+    }
+    if (known && total) {
+      if (auto bytes = add(total, deepest)) {
+        for (const std::string& usr : component) values_[usr] = Value{bytes, "", assumptions};
+        return;
+      }
+    }
+    // Each member's reason starts from itself, whatever root asked first.
+    for (const std::string& usr : component) {
+      std::string why = known ? "" : firstUnknown(usr, inside, recursive);
+      values_[usr] = Value{std::nullopt, why.empty() ? "bound too large" : why, {}};
+    }
+  }
+
+  const StackGraph& graph_;
+  const StackFrames& frames_;
+  const std::map<std::string, unsigned>& rounds_;
+  const StackSummary& summary_;
+  StackTarget target_;
+  std::string dir_;
+  std::map<std::string, unsigned> index_, low_;
+  unsigned next_ = 0;
+  std::vector<std::string> stack_;
+  std::set<std::string> onStack_;
+  std::map<std::string, Value> values_;
+};
+
+}  // namespace
+
+std::map<std::string, StackBound> stackBounds(const StackGraph& graph, const StackFrames& frames,
+                                              const std::map<std::string, unsigned>& rounds,
+                                              const StackSummary& summary, StackTarget target,
+                                              const std::vector<std::string>& roots, const std::string& dir) {
+  Bounds bounds(graph, frames, rounds, summary, target, dir);
+  std::map<std::string, StackBound> out;
+  for (const std::string& r : roots) out[r] = bounds.root(r);
+  return out;
+}
+
 }  // namespace pork

@@ -972,6 +972,15 @@ struct Verdict {
   // (--vector-bound): the report says `silver (up to N elements)`. 0: the
   // proof covers every input the types allow.
   unsigned sizeBound = 0;
+  // SLV-252: for silver from the function's own proof, an upper bound on the
+  // rounds that proof unrolled with unwinding assertions (so on the depth of
+  // any recursion in it); 0 when no such proof gave the verdict.
+  unsigned proofRounds = 0;
+  // SLV-253: with --stack-usage, the frames' directory (for every verdict
+  // in scope), and for a Silver verdict either its bound or why it has none.
+  std::string stackFrom{};
+  std::optional<std::uint64_t> stackBound{};
+  std::string stackUnknown{};
   // DIA-8 (--silver-via-equivalent): Silver for every length through the
   // round comparison with this reference (its name), where the function's
   // own proof was bounded: `silver (via PORK_EQUIVALENT(ref))`.

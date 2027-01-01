@@ -2,6 +2,8 @@
 
 #include "Ports.hpp"
 
+#include <algorithm>
+
 #include <llvm/ADT/StringRef.h>
 
 #include <atomic>
@@ -63,6 +65,11 @@ class EsbmcProver : public IProver {
   std::string configuration() const override;
   unsigned timeoutSeconds() const override { return options_.timeoutSeconds; }
   unsigned memoryLimitMB() const override { return options_.memoryLimitMB; }
+  // SLV-252: ESBMC unrolls max(proverUnwind, the program's marker) rounds
+  // with unwinding assertions.
+  unsigned proofRounds(const std::string& program) const override {
+    return std::max(options_.proverUnwind(), programRounds(program));
+  }
 
  private:
   Options options_;

@@ -180,6 +180,15 @@ std::vector<std::string> helpIds(const Verdict& v) {
   return ids;
 }
 
+// SLV-253: the stack line of a Silver verdict with --stack-usage, else "".
+std::string stackLine(const Verdict& v) {
+  if (v.stackFrom.empty() || v.kind != Verdict::Kind::silver) return {};
+  if (!v.stackBound) return "stack unknown (" + v.stackUnknown + ")";
+  std::string line = "stack <= " + std::to_string(*v.stackBound) + " bytes (frames from " + v.stackFrom;
+  if (v.sizeBound != 0) line += ", up to " + std::to_string(v.sizeBound) + " elements";
+  return line + ")";
+}
+
 std::string helpSuffix(const Verdict& v) {
   const std::vector<std::string> ids = helpIds(v);
   if (ids.empty()) return "";
@@ -279,7 +288,7 @@ void TextReport::aiVerdict(const FunctionFacts& f, const Verdict& v, bool reache
     last = std::move(shown);
   }
   const bool failedBronze = v.bronze && !v.bronze->empty();
-  if (reached && !failedBronze && !v.sizeBound && v.provedFor.empty() && v.assumptions.empty() &&
+  if (reached && !failedBronze && !v.sizeBound && v.provedFor.empty() && v.assumptions.empty() && stackLine(v).empty() &&
       f.requirements.empty() && v.unchecked.empty() && v.flow.empty() && v.flowOracle.empty() && !f.loans)
     return;
 
@@ -410,6 +419,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
   const std::optional<Limit> limit =
       v.kind == Verdict::Kind::stone && !v.reason.empty() ? limitOf(v.reason, f.name, prover_, v.sizeBound, v.limitHit, v.stop) : std::nullopt;
   if (aiOutput_) {
+    if (std::string stack = stackLine(v); !stack.empty()) p.rest += "; " + stack;
     const bool reached = diamond_ ? diamond : gold_ ? gold : silver_ ? v.kind == Verdict::Kind::silver : v.isStone();
     std::string text = leading(look, p.mark);
     if (p.noAnswer) text += std::string(emoji(Mark::timeout)) + ' ';
@@ -432,6 +442,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
         out_ << '\n' << witness;
       }
     }
+    if (std::string stack = stackLine(v); !stack.empty()) out_ << "\n  " << stack;
     // GLD-8: what the guard of a declared exit admits; no level.
     if (gold_ && v.kind == Verdict::Kind::silver) {
       using E = Verdict::ExitGuard;
@@ -496,6 +507,11 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
            << ", \"declared_proved_for\": " << jsonString(f.c && *f.c ? (*f.c)->proofDomain : "")
            << ", \"exit_type\": " << jsonString(v.provedExitType)
            << ", \"exit_guard\": " << jsonString(v.provedExitGuard)
+           << (v.stackFrom.empty() ? std::string()
+                                   : ", \"stack_bound\": " + (v.stackBound ? std::to_string(*v.stackBound) : std::string("null")) +
+                                         ", \"stack_unknown\": " +
+                                         (v.kind == Verdict::Kind::silver && !v.stackBound ? jsonString(v.stackUnknown)
+                                                                                         : std::string("null")))
            << ", \"no_answer\": " << (plain.unanswered ? "true" : "false") << ", \"assuming\": [";
     const char* sep = "";
     // Each text once, as the full form shows it; the kind from the text,

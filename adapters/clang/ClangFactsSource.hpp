@@ -159,9 +159,8 @@ class ClangFactsSource : public IFactsSource {
   bool stoneStrict = false;
   // SLV-250, SLV-251: give every function its linker names
   // (FunctionFacts::linkNames) and collect the units' calls at the level of
-  // emitted code (stackGraph, merged over units, filled by collect()).
+  // emitted code (merged over units by collect(), see stackGraph()).
   bool linkNames = false;
-  StackGraph stackGraph;
   // SHD-2, for a delivery: per source file, the linker name of each
   // delivered function -> its usrs.
   std::map<std::string, std::map<std::string, std::set<std::string>>> symbols;
@@ -182,6 +181,7 @@ class ClangFactsSource : public IFactsSource {
   }
   std::vector<StrayRequirement> strayRequirements() const override { return stray_; }
   std::vector<std::string> hiddenCode() const override { return hidden_; }
+  const StackGraph* stackGraph() const override { return linkNames ? &linkGraph_ : nullptr; }
   std::vector<std::string> trustWarnings() const override { return trustWarnings_; }
 
  private:
@@ -204,6 +204,7 @@ class ClangFactsSource : public IFactsSource {
   bool diagnosticColors_ = false;
   std::vector<StrayRequirement> stray_;  // collect(): krav utanför funktionskroppar
   std::vector<std::string> hidden_;      // collect(): dold projektkod (STN-128)
+  StackGraph linkGraph_;                // collect(), with linkNames (SLV-251)
   std::vector<std::string> trustWarnings_;  // collect(): `type X` som inte gör något (STN-4)
 };
 

@@ -224,6 +224,8 @@ ProofResult Prepass::prove(const std::string& p) {
   }
   if (mode_ != "samples" && (!sample || !*sample || (*sample)->empty()) && intervalProof(p)) {
     ++proved;
+    std::lock_guard lock(intervalMutex_);
+    byIntervals_.insert(p);
     return std::vector<ProofFailure>{};
   }
   auto original = rest_.prove(p);

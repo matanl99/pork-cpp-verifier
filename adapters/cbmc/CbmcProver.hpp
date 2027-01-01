@@ -2,6 +2,8 @@
 
 #include "Ports.hpp"
 
+#include <algorithm>
+
 #include <atomic>
 #include <map>
 #include <mutex>
@@ -108,6 +110,11 @@ class CbmcProver : public IProver {
   unsigned vectorBAnswers() const { return vectorBAnswers_.load(); }
   unsigned huntRounds() const { return options_.hunt; }
   std::string noteFor(const std::string& program) const override;
+  // A short pass runs fewer rounds than the full run, so the full run's
+  // rounds bound both; the hunt mode proves nothing.
+  unsigned proofRounds(const std::string& program) const override {
+    return options_.hunt != 0 ? 0 : std::max(options_.proverUnwind(), programRounds(program));
+  }
   std::optional<std::vector<ProgramCheck>> checks(const std::string& program) override;
 
   // SLV-150: the checks in cbmc's `--show-properties --json-ui` output.

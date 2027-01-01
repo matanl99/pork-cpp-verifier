@@ -1,0 +1,2 @@
+# The routines the compiler inserts, for this case.
+inserted 64

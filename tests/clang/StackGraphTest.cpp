@@ -5,7 +5,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <fstream>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -54,6 +56,33 @@ TEST(StackGraph, CaptureInitializersRunWhereTheLambdaStands) {
     if (shown(node.name) == "operator()" && node.defined) operators.push_back(calls(g, node));
   std::ranges::sort(operators);
   EXPECT_EQ(operators, (std::vector<std::vector<std::string>>{{}, {"seed"}}));
+}
+
+// SLV-251: pork's contract markers are calls only under PORK_ANALYSIS; the
+// build that writes the frames has them, with their arguments, unevaluated.
+TEST(StackGraph, ContractMarkersAreNoCalls) {
+  std::ifstream in(PORK_INCLUDE_DIR "/pork/annotations.hpp");
+  ASSERT_TRUE(in);
+  std::stringstream header;
+  header << in.rdbuf();
+  constexpr auto source = R"(
+    #include <pork/annotations.hpp>
+    int check(int n) { return n; }
+    int f(int n) {
+      PORK_PRE(check(n) >= 0);
+      PORK_POST(int r, r == check(n));
+      return check(n);
+    }
+  )";
+  // The AST refers to the mapped contents: they live as long as it does.
+  const clang::tooling::FileContentMappings files{{"/virtual/pork/annotations.hpp", header.str()}};
+  auto ast = clang::tooling::buildASTFromCodeWithArgs(
+      source, {"-std=c++23", "-DPORK_ANALYSIS", "-I/virtual"}, "/virtual/input.cpp", "clang-tool",
+      std::make_shared<clang::PCHContainerOperations>(), clang::tooling::getClangStripDependencyFileAdjuster(), files);
+  ASSERT_TRUE(ast);
+  ASSERT_FALSE(ast->getDiagnostics().hasErrorOccurred());
+  StackGraph g = collectStackGraph(ast->getASTContext());
+  EXPECT_EQ(callsOf(g, "f"), (std::vector<std::string>{"check"}));
 }
 
 }  // namespace

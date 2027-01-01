@@ -43,7 +43,8 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
             unsigned jobs, const std::vector<std::string>& only, OracleMode oracle, bool showFlow, bool warnings,
             const std::vector<std::string>& silverFunctions, std::string* reasonsJson, ReceiptOut* receipt, unsigned silverBudget,
             const SilverPortfolio& portfolio, const std::function<void(const FunctionFacts&)>& observe,
-            const AdditionalProof& additional, const StandaloneProof& standalone, bool silverViaEquivalent) {
+            const AdditionalProof& additional, const StandaloneProof& standalone, bool silverViaEquivalent,
+            const StackOptions& stack) {
   auto facts = source.collect();
   if (!facts) {
     report.error(facts.error());
@@ -287,6 +288,38 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
     };
     for (const auto& [usr, via] : receiptViaNotExported(receipt->text))
       receipt->viaNotExported.emplace_back(nameOf(usr), nameOf(via));
+  }
+
+  // SLV-250 to SLV-253: the stack bound of each Silver verdict in scope,
+  // after the receipt: the bound rests on the frames of one build.
+  if (!stack.dir.empty()) {
+    std::map<std::string, unsigned> rounds;
+    std::vector<std::string> roots;
+    for (const auto& [usr, v] : verdict) {
+      if (v.kind != Verdict::Kind::silver) continue;
+      // SLV-252: only the function's own proof gives a depth, not an
+      // equivalence (DIA-8).
+      if (v.silverVia.empty() && v.proofRounds != 0) rounds[usr] = v.proofRounds;
+      if (auto f = facts->find(usr); f != facts->end() && inScope(f->second)) roots.push_back(usr);
+    }
+    const StackGraph* graph = source.stackGraph();
+    const std::map<std::string, StackBound> bounds =
+        graph != nullptr ? stackBounds(*graph, stack.frames, rounds, stack.summary, stack.target, roots, stack.dir)
+                         : std::map<std::string, StackBound>{};
+    for (auto& [usr, v] : verdict) {
+      auto f = facts->find(usr);
+      if (f == facts->end() || !inScope(f->second)) continue;
+      v.stackFrom = stack.dir;
+      if (v.kind != Verdict::Kind::silver) continue;
+      auto b = bounds.find(usr);
+      if (b == bounds.end()) {
+        v.stackUnknown = "no call graph";
+        continue;
+      }
+      v.stackBound = b->second.bytes;
+      v.stackUnknown = b->second.unknown;
+      for (const std::string& a : b->second.assumptions) v.assumptions.insert(Assumption(a));
+    }
   }
 
   std::vector<const FunctionFacts*> order;
