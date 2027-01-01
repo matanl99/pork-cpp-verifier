@@ -165,7 +165,11 @@ Not checked without --silver-strict:
 
 SLV-17  Preconditions
 PORK_PRE shall be assumed when the function is proved and checked at every
-call.
+call. A contract about the contents of an array or a container is written
+with std::all_of, std::any_of or std::none_of (also the ranges forms) over
+its elements, translated as everywhere else; it is assumed and checked
+like any other precondition, and proved like any other postcondition
+(SLV-18).
 
 SLV-18  Postconditions
 PORK_POST shall be proved at every return. A caller shall use the

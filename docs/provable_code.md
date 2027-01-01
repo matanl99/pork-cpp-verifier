@@ -502,6 +502,35 @@ holds, the reason ends with `(with the body of 'record' in place of its
 contract the proof holds: its postcondition says too little)`
 ([HLP-POST-1](help/HLP-POST-1.md)).
 
+### Contracts about the contents
+
+A contract can also say something about every element, not only about the
+size. Write it with `std::all_of`, `std::any_of` or `std::none_of` over the
+elements ([corpus 1479](../corpus/1479_silver_contracts_about_contents.cpp)):
+
+```cpp
+static bool in_table(int x) { return x >= 0 && x < 16; }
+
+Codes make_codes(int seed) {
+  PORK_POST(const Codes& r, std::all_of(r.begin(), r.end(), in_table));
+  ...
+}
+
+int lookup_code(int seed, const Codes& table) {
+  Codes c = make_codes(seed);
+  return table[static_cast<unsigned>(c[3])];   // proved by the postcondition
+}
+```
+
+The postcondition is proved for every element, and the caller uses it to
+prove the index. In a precondition it is checked at every call: a caller
+whose array may hold a 16 gets `precondition of 'sum_lookup'`. In a
+contract, take a result as `const T&` and use `cbegin()`/`cend()` on a
+non-const reference parameter: there a call of the non-const `begin()`
+counts as a side effect. For a postcondition, a named predicate such as
+`in_table` is the form that works at every caller; a lambda there is not
+translated at the call yet.
+
 ## 10. Type invariants are checked at every call
 
 A `PORK_INVARIANT` is assumed and checked like a precondition and a
