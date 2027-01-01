@@ -473,8 +473,9 @@ class Collector : public DynamicRecursiveASTVisitor {
       return;
     }
     if (unsigned id = f.getBuiltinID()) {
-      llvm::StringRef n = ctx_.BuiltinInfo.getName(id);
-      if (n.contains("alloc") || n.contains("operator_new")) own(n.str(), at, implicit);
+      // getName returns a std::string: keep it, a StringRef would dangle.
+      const std::string n = ctx_.BuiltinInfo.getName(id);
+      if (n.contains("alloc") || n.contains("operator_new")) own(n, at, implicit);
       return;
     }
     // A special member the compiler writes (also of a std class, such as
