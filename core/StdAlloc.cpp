@@ -86,9 +86,11 @@ std::vector<const StdAllocLine*> StdAllocList::function(std::string_view qualifi
 }
 
 const StdAllocLine* StdAllocList::member(const std::string& cls, const std::string& name, unsigned params,
-                                         bool constructor) const {
+                                         bool constructor, bool move) const {
   if (auto c = classes.find(cls); c != classes.end()) return &c->second;
   std::string key = cls + "::" + name;
+  if (move)
+    if (auto m = members.find(key + "(move)"); m != members.end()) return &m->second;
   if (constructor) key += "(" + std::to_string(params) + ")";
   auto m = members.find(key);
   return m != members.end() ? &m->second : nullptr;

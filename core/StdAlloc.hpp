@@ -33,9 +33,11 @@ struct StdAllocList {
   // "std::f" and "f" both match the line `function f`.
   std::vector<const StdAllocLine*> function(std::string_view qualified) const;
   // The line for a member or constructor `cls::name` with `params`
-  // parameters (a constructor: name == the class's own last name).
+  // parameters (a constructor: name == the class's own last name). For a
+  // move constructor or move assignment (`move`), the line
+  // `member C::m(move)` comes first.
   const StdAllocLine* member(const std::string& cls, const std::string& name, unsigned params,
-                             bool constructor) const;
+                             bool constructor, bool move = false) const;
 };
 
 // The name a line gives in full: "vector" -> "std::vector",

@@ -6,6 +6,9 @@
 # class C [section]           every member, constructor and conversion of std::C
 # member C::m [section]       every overload of the member m of std::C
 # member C::C(n) [section]    the constructors of std::C with n parameters
+# member C::m(move) [section] the move constructor (m = C), or the move
+#                             assignment (m = operator=) when the class's
+#                             allocator (_Alloc) is std::allocator
 # function f [section]        the free function std::f, or the C function f
 # erased C [section]          a class whose destructor destroys an object of a
 #                             type it does not name: its destructor allocates
@@ -61,6 +64,8 @@ member array::rend [array.overview]
 
 # --- std::vector ----------------------------------------------------------
 member vector::vector(0) [vector.cons]
+member vector::vector(move) [vector.cons]
+member vector::operator=(move) [container.alloc.reqmts] destroys
 member vector::size [vector.capacity]
 member vector::max_size [vector.capacity]
 member vector::capacity [vector.capacity]

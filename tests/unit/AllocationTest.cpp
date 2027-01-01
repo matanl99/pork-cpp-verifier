@@ -134,6 +134,7 @@ TEST(StdAlloc, ParsesEveryKindOfLine) {
       "class span [views.span]\n"
       "member vector::size [vector.capacity]\n"
       "member vector::vector(0) [vector.cons]\n"
+      "member vector::vector(move) [vector.cons]\n"
       "member vector::clear [sequence.reqmts] destroys\n"
       "function min [alg.min.max] scalars\n"
       "function sort [alg.sort] elements\n"
@@ -146,6 +147,9 @@ TEST(StdAlloc, ParsesEveryKindOfLine) {
   EXPECT_NE(l.member("std::vector", "size", 0, false), nullptr);
   EXPECT_NE(l.member("std::vector", "vector", 0, true), nullptr);
   EXPECT_EQ(l.member("std::vector", "vector", 1, true), nullptr);
+  // (move) answers only for a move constructor or move assignment.
+  EXPECT_NE(l.member("std::vector", "vector", 1, true, true), nullptr);
+  EXPECT_EQ(l.member("std::vector", "operator=", 1, false, true), nullptr);
   EXPECT_EQ(l.member("std::vector", "push_back", 1, false), nullptr);
   EXPECT_TRUE(l.member("std::vector", "clear", 0, false)->destroys);
   ASSERT_EQ(l.function("std::min").size(), 1u);

@@ -8378,7 +8378,12 @@ A line is `class C [section]` (no member, constructor or conversion of
 std::C allocates storage of its own: std::span, std::string_view),
 `member C::m [section]` (every overload of member m), `member C::C(n)
 [section]` (the constructors with n parameters: `vector::vector(0)`, the
-default constructor), `function f [section]` (a free function in std, or
+default constructor), `member C::m(move) [section]` (only the move
+constructor, m = C, or the move assignment, m = operator=, and the move
+assignment only when the class's allocator is std::allocator, which
+propagates on move assignment, so the target takes the source's storage
+([container.alloc.reqmts]): `vector::vector(move)`; a copy constructor
+with the same number of parameters still allocates), `function f [section]` (a free function in std, or
 a C library function such as memcpy, strlen) or `erased C [section]` (a
 class whose destructor destroys an object of a type it does not name,
 std::function, std::any, std::shared_ptr: its destructor allocates, as

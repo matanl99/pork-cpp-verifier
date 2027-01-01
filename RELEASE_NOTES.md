@@ -7,6 +7,11 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Allocation
 
+- **std::vector's moves allocate nothing** (STN-271 data). The move
+  constructor, and the move assignment with std::allocator, take the
+  source's storage, so returning a local vector allocates nothing. A new
+  line form `member C::m(move)` names only the move operation; copies and
+  other allocators still count.
 - **std::unique_ptr's moves, operator[] and comparisons allocate
   nothing** (STN-271 data). The move constructor and assignment run the
   operations of the owned type and the deleter, so a destructor that

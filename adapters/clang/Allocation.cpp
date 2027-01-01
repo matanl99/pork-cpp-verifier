@@ -252,6 +252,27 @@ class Collector : public DynamicRecursiveASTVisitor {
     return trust_.trustsFunction(f.getQualifiedNameAsString()) || trust_.trustsFunction(trustName(f));
   }
 
+  // The move constructor, or a move assignment of a class whose allocator
+  // is std::allocator, which propagates on move assignment
+  // ([allocator.members]), so the target takes the source's storage
+  // ([container.alloc.reqmts]). Another allocator may make the target
+  // allocate and move the elements one by one.
+  static bool moves(const CXXMethodDecl& md) {
+    if (const auto* c = dyn_cast<CXXConstructorDecl>(&md)) return c->isMoveConstructor();
+    if (!md.isMoveAssignmentOperator()) return false;
+    const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(md.getParent());
+    if (spec == nullptr) return false;
+    const TemplateParameterList* params = spec->getSpecializedTemplate()->getTemplateParameters();
+    const TemplateArgumentList& args = spec->getTemplateArgs();
+    for (unsigned i = 0; i < params->size() && i < args.size(); ++i) {
+      if (params->getParam(i)->getName() != "_Alloc") continue;
+      if (args[i].getKind() != TemplateArgument::Type) return false;
+      const CXXRecordDecl* a = args[i].getAsType()->getAsCXXRecordDecl();
+      return a != nullptr && a->getQualifiedNameAsString() == "std::allocator";
+    }
+    return false;
+  }
+
   // A library function: allocates unless listed (STN-271), and a listed
   // one that may throw allocates its exception.
   void library(const FunctionDecl& f, SourceLocation at, bool implicit, llvm::ArrayRef<const Expr*> args) {
@@ -260,7 +281,7 @@ class Collector : public DynamicRecursiveASTVisitor {
     if (const auto* md = dyn_cast<CXXMethodDecl>(&f)) {
       const std::string cls = stdClassName(*md->getParent());
       const std::string member = isa<CXXConstructorDecl>(md) ? cls.substr(cls.rfind("::") + 2) : memberName(*md);
-      line = stdAllocList().member(cls, member, md->getNumParams(), isa<CXXConstructorDecl>(md));
+      line = stdAllocList().member(cls, member, md->getNumParams(), isa<CXXConstructorDecl>(md), moves(*md));
     } else {
       for (const StdAllocLine* l : stdAllocList().function(name))
         if (fits(*l, f)) {
