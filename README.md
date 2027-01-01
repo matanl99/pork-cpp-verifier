@@ -1,12 +1,15 @@
-# 🐷 pork
+# 🐷 Pork — Verification for modern C++.
+
+Verify memory safety, absence of runtime errors, data dependencies,
+functional contracts, implementation equivalence and resource bounds.
+Function by function, with every assumption named.
 
 **Version 0.22.0 · Technical Preview** · [Release notes](RELEASE_NOTES.md)
 
-Pork verifies C++ function by function, in levels. It uses Clang to find
-the functions written in an analyzable subset of C++, checks their
-declared data flow, and proves selected runtime errors absent. Each
-function gets one verdict line: its level, and the assumptions and
-preconditions the level rests on. The level names are inspired by the
+Pork uses Clang to find the functions written in an analyzable subset of
+C++ and checks each of them in levels. Each function gets one verdict
+line: its level, and the assumptions and preconditions the level rests
+on. The level names are inspired by the
 [SPARK assurance levels](https://docs.adacore.com/spark2014-docs/html/ug/en/usage_scenarios.html);
 the levels themselves are Pork's own, and Pork is not affiliated with
 AdaCore. [What a verdict promises](docs/verification-confidence.md)
