@@ -124,7 +124,10 @@ These are not covered by any verdict.
   self-locking classes do not wait for each other: while one holds its
   lock, nothing it calls takes a lock (STN-238).
 - **Stack depth.** Recursion is bounded by `--unwind`, but stack size is not
-  checked.
+  checked. Planned (SLV-250 to SLV-253): with `--stack-usage=DIR` and the
+  frame sizes of clang's `-fstack-usage`, a Silver verdict reports a bound
+  on the stack one call uses, or why it is unknown. It is a number, not a
+  check against a limit.
 - **Resource exhaustion.** Allocation failure and other out-of-memory
   conditions are not modelled.
 - **I/O, the operating system, time.** These are reachable only through

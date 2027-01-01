@@ -5203,3 +5203,141 @@ returns n otherwise, both obligations hold, and narrowing the guard to
 `Counter c{3}` that returns c.take(n) in a try block and zero from a
 handler for std::out_of_range proves a result of at most 3. A non-const
 take, or a guard reading a field of type std::string, is rejected.
+
+== Stack bound ==
+
+Planned. With --stack-usage, a Silver, Gold or Diamond verdict carries a
+bound on the stack that one call of the function uses. The bound is
+reported information, not a condition of the level: an unknown bound keeps
+the verdict. Without --stack-usage nothing in this section applies and
+every verdict and output is unchanged.
+
+SLV-250  Frame sizes from the compiler (--stack-usage)
+Planned. With --stack-usage=DIR, Pork shall read every file ending in .su
+under DIR, recursively, in the form clang's -fstack-usage writes: one line
+per emitted function, `<file>:<line>:<name><TAB><bytes><TAB><qualifier>`,
+without a column, where name is the mangled name (the plain name for a C
+function) and qualifier is `static`, `dynamic` or `dynamic,bounded`.
+A function's frame shall be the largest bytes over all lines with its
+name, since an inline function or a template instance is emitted in
+several units, possibly with different sizes. When any line for a name has
+a qualifier other than `static`, its frame shall be unknown, whatever the
+other lines say and in whatever order they come. A line with 0 bytes is a
+frame of 0, not a missing frame. Pork shall match functions by the mangled
+name clang gives their declaration.
+An unreadable DIR, or a DIR without any .su file, shall stop the analysis
+with exit code 2 and a message naming DIR. A line of another form (GCC's
+form, with a column and a demangled name, which also counts the return
+address, is another form) shall stop it with exit code 2 and a message
+naming the file and line.
+The frames are those of the build that wrote them, with its flags and
+optimisation. Pork does not check that they match the analysed
+configuration, or that DIR holds the files of every unit: a missing frame
+is treated as SLV-251 (b) says, as an assumption, and the verdict shows DIR.
+
+SLV-251  The stack bound of a function
+Planned. The bound of F is the stack that a call of F uses from F's entry
+until it returns: F's frame and everything below it, but not the return
+address of the call into F, which belongs to the caller. With R the size of
+a return address (8 bytes on x86-64), Z the red zone of the target (128
+bytes on x86-64 System V, 0 with -mno-red-zone), and I the compiler-
+inserted call bound below:
+
+    bound(F) = frame(F) + max(Z, R + I, max over calls c of F: R + bound(c))
+
+The calls of F are those of its body as Pork translates it, including the
+destructors that run at the end of scopes. Each call's R is the return
+address that call pushes. Every path ends with Z or with an inserted call,
+since a function may use the red zone below its frame or call a routine the
+compiler inserted. For a call c to a callee G:
+(a) G has a definition in the analysis: bound(G) is computed the same way,
+also when G is not Stone, and also for a standard library function whose
+body the translation unit instantiates or defines inline.
+(b) G has a definition but no .su line: G was inlined into every caller or
+not emitted, or the unit holding it is missing from DIR. Pork shall treat
+G's frame as 0 and walk its calls (the caller's frame holds an inlined
+G's locals), with the assumption `assuming DIR has every frame (no frame
+for G)` in the verdict. When F itself has no .su line, F's bound is
+unknown (`no frame for F`): there is no caller frame to hold it.
+(c) G has no definition (libc, out-of-line library code, the runtime of
+`new` and `throw`): bound(G) is unknown, unless the stack summary data
+(`summaries/stack.txt`) has a line `stack <name> <bytes>` for it; then that
+size is bound(G) and the verdict has the assumption `assuming stack of
+<name> <= <bytes>`.
+(d) An indirect or virtual call, also inside a library body: unknown.
+I is the bound for the routines the compiler inserts on its own and that
+are not in the source (a `memcpy` for a large copy, `__stack_chk_fail`):
+the line `inserted <bytes>` of the stack summary data, with the assumption
+`assuming compiler-inserted calls use <= <bytes>`. One value covers every
+inserted routine; entries for named functions do not supply it. Without
+an `inserted` line every bound is unknown (`no bound for compiler-inserted
+calls`).
+When any term of the maximum is unknown, bound(F) is unknown: the largest
+path cannot be chosen. The reason shall be the first unknown found in a
+depth-first walk of F's calls in source order (file, line, column), the
+first of: an unknown frame, a missing frame of the root, a callee without
+a definition or stack line, an indirect call, an unproved recursive component (SLV-252),
+no `inserted` line. The arithmetic, sums and the products of SLV-252, is in
+unsigned 64 bits; a result that does not fit makes the bound unknown
+(`bound too large`).
+An inlined callee is counted both in its caller's frame and as its own
+call: the bound is larger than the use but never smaller.
+
+SLV-252  Recursion in the bound
+Planned. Recursion is grouped by the strongly connected components of the
+call graph: a component C is a largest set of functions that each reach
+every other by calls, with at least one call inside it (a function calling
+itself is one). Overlapping cycles are one component, with one set of
+calls leaving it. The depth of a function f in C is the number of
+invocations of f that can be active at once on one chain, which the Silver
+proof of f bounds by its effective rounds, rounds(f): the rounds that
+proof actually ran with, from SLV-86, which is max(--unwind, N + G) + 1 by
+default but larger when the program has a larger rounds marker (K + 1),
+and the prover's own maximum with it (a default of 13 with a 41-round
+marker gives 41). When the proof that gave f Silver does not record its
+rounds, the bound is unknown. C shall be bounded as
+
+    bound(C) = sum over f in C of rounds(f) * (frame(f) + R)
+               + max(Z, R + I, max over calls c leaving C: R + bound(c))
+
+and a call from outside into any function of C has bound(C). A component
+without a call leaving it ends with Z or R + I. Each invocation is counted
+with the return address of the call that made it; the first one's is
+counted once more than needed, which only adds R.
+A component with a function that has no such proof (not Silver, Silver through
+an equivalence (--silver-via-equivalent, DIA-8), Silver from a receipt, or
+a cycle inside a library body such as std::sort's) shall make the bound
+unknown (`recursion in f has no proved depth`). A recursion the optimiser
+turned into a loop is still counted at its proved depth.
+The depth holds for the inputs the proof covers (the preconditions,
+--vector-bound): a verdict `silver (up to N elements)` carries a bound for
+those inputs only, and its stack line says so.
+
+SLV-253  Reporting the bound
+Planned. With --stack-usage, each Silver, Gold and Diamond verdict in the
+text report shall have a line `stack <= B bytes (frames from DIR)`, with
+the assumptions of SLV-251 and SLV-252 among the verdict's assumptions, or
+`stack unknown (<reason>)` with the reason of SLV-251. A verdict below
+Silver shall have no stack line. With --stack-usage, every JSON verdict
+shall have `stack_bound` (a number, or null) and `stack_unknown` (the
+reason, or null): both null below Silver; for Silver and above exactly one
+is null. Without --stack-usage neither field is present.
+The bound covers the call itself, not the caller or the return address of
+the call into F, signal handlers, the unwinder's own use during a throw,
+or a thread's start routine, and not whether the stack is large enough;
+comparing with a limit (--stack-limit) is a later rule.
+
+Examples. All on x86-64 (R = 8, Z = 128) with the summary data line
+`inserted 64` (so R + I = 72 < Z), every frame present, and these frames:
+leaf 264 with no calls, mid 264 calling leaf once in the source (leaf is
+inlined into mid at -O2, and its own line is also present).
+bound(leaf) = 264 + max(128, 72) = 392; bound(mid) = 264 + max(128, 72,
+8 + 392) = 664. A recursive `int rec(int n)` with PORK_PRE(0 <= n && n <=
+10), frame 136 and no other calls, proved with --unwind 12 and N + G <= 12
+(13 effective rounds), has bound(rec) = 13 * (136 + 8) + max(128, 72) =
+2000 with the frames of that build. A build at -O2 that turned the
+recursion into a loop, with a static frame of 0, gives 13 * (0 + 8) + 128
+= 232 for the same proof: the depth stays, the frames are the build's. A function that
+calls memchr without a stack line for it has `stack unknown (memchr has no
+frame size)`; the line `stack memchr 64` gives a number and the assumption
+`assuming stack of memchr <= 64`.
