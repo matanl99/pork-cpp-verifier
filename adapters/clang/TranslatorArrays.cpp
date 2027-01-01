@@ -74,9 +74,8 @@ Text Translator::cType(QualType t) {
   if (isOrdering(t)) return std::string("signed char");  // SLV-60
   if (const auto* rd = dyn_cast_or_null<CXXRecordDecl>(tag)) return record(*rd);
   if (const auto* rd = dyn_cast_or_null<RecordDecl>(tag); rd != nullptr && !rd->isUnion()) return cRecord(*rd);
-  // STN-268, SLV-254: as a union of C++.
-  if (const auto* rd = dyn_cast_or_null<RecordDecl>(tag); rd != nullptr && rd->isUnion())
-    return fail("union " + t.getUnqualifiedType().getAsString() + " is not supported yet");
+  // STN-268, SLV-254: with the bytes it has written.
+  if (const RecordDecl* u = programUnion(t)) return unionStruct(*u);
   return fail("type " + t.getAsString() + " is not supported");
 }
 
@@ -101,7 +100,7 @@ Text Translator::cRecord(const RecordDecl& decl) {
     }
     if (f->getType()->isPointerType() && !observedPointer(f)) return unusedPointerUse(*f);
     TRY(t, f->getType()->isPointerType() ? observedPointerType(*f) : cType(f->getType()));
-    fields += "  " + t + " " + f->getNameAsString() + ";\n";
+    fields += "  " + t + " " + cField(*f) + ";\n";
   }
   if (fields.empty()) fields = "  char pork_empty;\n";
   out_.decls.emplace_back(name, name + " {\n" + fields + "};\n");

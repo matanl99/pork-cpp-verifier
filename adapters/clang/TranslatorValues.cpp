@@ -246,9 +246,9 @@ std::string Translator::nestedInvariants(QualType t, const std::string& value, s
       if (!viaReferences) continue;
       QualType pt = ref->getPointeeType();
       if (!contextObject(pt)) continue;
-      inner = whole(pt, "(*(" + value + ")." + f->getNameAsString() + ")");
+      inner = whole(pt, "(*(" + value + ")." + cField(*f) + ")");
     } else {
-      inner = whole(f->getType(), "(" + value + ")." + f->getNameAsString());
+      inner = whole(f->getType(), "(" + value + ")." + cField(*f));
     }
     if (!inner.empty()) out += (out.empty() ? "" : " && ") + inner;
   }
@@ -363,6 +363,7 @@ std::string Translator::assumeValid(QualType t, const std::string& path, const I
     for (std::size_t i = 0; i < els.size(); ++i) out += assumeValid(els[i], path + "." + tupleField(*spec, i), storage);
     return out;
   }
+  if (const RecordDecl* u = programUnion(t)) return unionValid(*u, path, storage);  // SLV-254
   if (const auto* spec = variantSpec(dyn_cast_or_null<CXXRecordDecl>(tag))) {
     std::vector<QualType> alts = variantAlternatives(*spec);
     std::string out = "  __CPROVER_assume(" + path + ".index < " + std::to_string(alts.size()) + "ul);\n";
@@ -412,7 +413,7 @@ std::string Translator::assumeValid(QualType t, const std::string& path, const I
   if (const auto* rd = dyn_cast_or_null<RecordDecl>(tag);
       rd != nullptr && !isa<CXXRecordDecl>(rd) && !rd->isUnion() && rd->getDefinition() != nullptr)
     for (const FieldDecl* f : rd->getDefinition()->fields()) {
-      std::string field = path + "." + f->getNameAsString();
+      std::string field = path + "." + cField(*f);
       if (observedPointer(f)) out += observedPointerInput(f->getType(), field);
       else if (cObservingArray(*f)) {  // STN-260: each element of `const T *p[N]`
         const auto* at = ctx_.getAsConstantArrayType(f->getType());
@@ -425,7 +426,7 @@ std::string Translator::assumeValid(QualType t, const std::string& path, const I
     }
   if (const auto* rd = dyn_cast_or_null<CXXRecordDecl>(tag); rd != nullptr && rd->getDefinition())
     for (const FieldDecl* f : allFields(*rd->getDefinition())) {
-      std::string field = path + "." + f->getNameAsString();
+      std::string field = path + "." + cField(*f);
       // SLV-201: also when this function does not read it: a callee may.
       if (observedPointer(f)) {
         out += observedPointerInput(f->getType(), field);

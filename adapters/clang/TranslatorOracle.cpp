@@ -64,11 +64,11 @@ std::optional<std::string> Translator::sameValue(QualType t, const std::string& 
     if (!v) return std::nullopt;
     return "(" + a + ".size == " + b + ".size && " + forAll(k, compare ? a + ".size" : seqLimit(*spec), *v) + ")";
   }
-  if (pork::library::systemDeclaration(*rd)) return std::nullopt;
+  if (pork::library::systemDeclaration(*rd) || rd->isUnion()) return std::nullopt;  // SLV-254
   std::string out = "1";
   for (const FieldDecl* f : allFields(*rd->getDefinition())) {
     if (f->getType()->isReferenceType()) return std::nullopt;
-    auto v = sameValue(f->getType(), a + "." + f->getNameAsString(), b + "." + f->getNameAsString(), compare);
+    auto v = sameValue(f->getType(), a + "." + cField(*f), b + "." + cField(*f), compare);
     if (!v) return std::nullopt;
     out += " && " + *v;
   }
@@ -104,10 +104,11 @@ bool Translator::oracleLeaves(QualType t, const std::string& path, const std::st
         out.push_back({l.path, forAll(k, seqLimit(*spec), l.assume), forAll(k, a + ".size", l.compare), output});
       return true;
     }
-    if (pork::library::systemDeclaration(*rd)) return false;
+    // SLV-254: a union is outside Gold and Diamond in this step.
+    if (pork::library::systemDeclaration(*rd) || rd->isUnion()) return false;
     for (const FieldDecl* f : allFields(*rd->getDefinition())) {
       if (f->getType()->isReferenceType()) return false;
-      std::string name = f->getNameAsString();
+      std::string name = cField(*f);
       if (!oracleLeaves(f->getType(), path + "." + flowFieldId(*f),
                         a + "." + name, b + "." + name, output, out))
         return false;

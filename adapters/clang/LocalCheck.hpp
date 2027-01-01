@@ -165,6 +165,8 @@ const clang::Expr* unchangedValue(const clang::Stmt* s);
 const clang::Expr* loopInvariant(const clang::Stmt* s);
 // Argumentet i PORK_OLD(e) (anrop till pork::old), annars nullptr.
 const clang::Expr* oldValue(const clang::Expr* e);
+// PORK_ACTIVE(x) when pork analyses: pork::active(x); its argument x.
+const clang::Expr* activeArgument(const clang::Expr* e);
 
 // Alternativen i en std::variant<A, B, ...>.
 std::vector<clang::QualType> variantAlternatives(const clang::ClassTemplateSpecializationDecl& spec);

@@ -337,6 +337,10 @@ static bool twiceIsOnce(const Expr* e);
 
 Text Translator::expr(const Expr* e) {
   if (exitResult_ && e == exitResult_) return exitValue_;
+  if (!exprOverrides_.empty())  // SLV-254: the place of a union update in C
+    if (auto it = exprOverrides_.find(e); it != exprOverrides_.end()) return it->second;
+  if (e != nullptr && !ctx_.getLangOpts().CPlusPlus)
+    if (auto u = cUnionUpdate(e)) return *u;
   // An expression can introduce long double without declaring a local
   // or using it in a signature, for example in a cast inside a comparison.
   if (e != nullptr && e->getType().getCanonicalType()->isSpecificBuiltinType(BuiltinType::LongDouble))
@@ -635,6 +639,8 @@ Text Translator::unmarkedExpr(const Expr* e) {
         b->getLHS()->isNullPointerConstant(ctx_, Expr::NPC_ValueDependentIsNotNull) == Expr::NPCK_NotNull &&
         b->getRHS()->isNullPointerConstant(ctx_, Expr::NPC_ValueDependentIsNotNull) == Expr::NPCK_NotNull)
       return fail("pointer comparison");
+    if (b->getOpcode() == BO_Assign)
+      if (auto s = unionStore(b->getLHS(), b->getRHS())) return *s;  // SLV-254
     TRY(l, compared(*b, b->getLHS()));
     TRY(r, compared(*b, b->getRHS()));
     const auto op = b->getOpcode();
@@ -822,6 +828,7 @@ Text Translator::literalArray(const StringLiteral& lit, const FunctionDecl* owne
 }
 
 Text Translator::castExpr(const CastExpr& c) {
+  if (auto u = cUnionRead(c)) return *u;  // SLV-254
   const Expr* sub = c.getSubExpr();
   switch (c.getCastKind()) {
     case CK_LValueToRValue:

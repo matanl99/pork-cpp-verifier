@@ -422,6 +422,16 @@ Checker::ExprPart Checker::exprLambda(const Expr* e) {
 
 Checker::ExprPart Checker::exprNamedForm(const Expr* e) {
   if (const Expr* value = oldValue(e)) return Decided{oldReason(value)};  // SLV-51
+  // SLV-254: PORK_ACTIVE(u.m) reads no value; the object u is a place.
+  if (const Expr* member = activeArgument(e)) {
+    const auto* m = dyn_cast<MemberExpr>(member);
+    QualType base = m != nullptr ? m->getBase()->getType().getNonReferenceType() : QualType();
+    if (m != nullptr && m->isArrow()) base = base->getPointeeType();
+    const RecordDecl* u = base.isNull() ? nullptr : base->getAsRecordDecl();
+    if (u == nullptr || !u->isUnion() || !isa<FieldDecl>(m->getMemberDecl()))
+      return Decided{std::string("PORK_ACTIVE names a member of a scalar union (u.m, STN-268)")};
+    return Decided{expr(m->getBase())};
+  }
   if (const auto* dr = dyn_cast<DeclRefExpr>(e)) {
     if (const auto* vd = dyn_cast<VarDecl>(dr->getDecl()); vd != nullptr && functionLocals_.contains(vd))
       return Decided{"std::function '" + vd->getNameAsString() +

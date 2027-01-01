@@ -5458,8 +5458,6 @@ failure follows after `; `.
 == Scalar unions ==
 
 SLV-254  The active member of a scalar union
-Planned. Until then a function that uses a union of the program is not
-silver: `Silver does not handle union U yet` (SLV-149, not supported).
 The translation shall keep, for each object of a scalar union type
 (STN-268), whether a local, a field, an element, a parameter or a result,
 its active member, and in C also which of its bytes are written.
@@ -5523,6 +5521,11 @@ an input written only in part is the caller's state, which the caller's
 own proof checks at the call (l). PORK_ACTIVE is the same as in C++.
 Gold and Diamond are outside this step: a function whose compared outputs
 include a union is declined as DIA-4 says today.
+Not translated yet (SLV-149, not supported): PORK_ACTIVE outside a
+contract (in the program it is true: the member is not read), a use of a
+member in C other than a read, a store or a read-modify-write (`&u.m`),
+and in C a union with a long double member, whose bytes are not
+modelled.
 
 Examples. For the C++ class `Num { Tag tag_; union U { int i; double d; }
 u_; }` with the invariant above, of_int, of_dbl, is_int and `int as_int()
@@ -5533,7 +5536,8 @@ x{}; x.u = b; return x.f; }` has the finding `read of union member 'f'
 while 'u' is active` (std::bit_cast is the defined form).
 In C11, `float pun(uint32_t b) { union { uint32_t u; float f; } x = { .u =
 b }; return x.f; }` is Silver: f's four bytes are u's, and the result may be
-a NaN; `return x.f + 1.0f;` has the NaN finding of SLV-10 for such b.
+a NaN or an infinity; `return x.f * 0.0f;` has the NaN finding of SLV-10
+for a b that is an infinity's bits.
 `union U { unsigned char b[2]; uint32_t w; } x = { .b = { 1, 2 } }; return
 x.w;` has the finding about bytes the active member does not write (b
 writes two of w's four bytes). After `x.w = 7; x.b[0] = 1;` the store to a

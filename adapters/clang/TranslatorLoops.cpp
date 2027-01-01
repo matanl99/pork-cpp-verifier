@@ -1584,7 +1584,7 @@ Text Translator::havocInto(QualType t, const std::string& target, bool writable,
   }
   std::string out;
   for (const FieldDecl* f : allFields(*rd->getDefinition())) {
-    std::string field = target + "." + f->getNameAsString();
+    std::string field = target + "." + cField(*f);
     if (const auto* ref = f->getType()->getAs<LValueReferenceType>()) {
       QualType pt = ref->getPointeeType();
       const CXXRecordDecl* prd = pt->getAsCXXRecordDecl();

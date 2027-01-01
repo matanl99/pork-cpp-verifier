@@ -244,7 +244,7 @@ void Translator::buildComparison(const TranslationSignature& signature, const Tr
       auto fields = [&](this auto&& self, QualType type, const std::string& path) -> void {
         if (const auto* rd = type->getAsCXXRecordDecl()) {
           for (const auto* f : rd->getDefinition()->fields())
-            self(f->getType(), path + "." + f->getNameAsString());
+            self(f->getType(), path + "." + cField(*f));
         } else emit(path);
       };
       fields(t, "");

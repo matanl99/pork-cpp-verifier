@@ -44,10 +44,11 @@ Text Translator::member(const MemberExpr& m) {
     TRY(b, expr(m.getBase()));
     return "(" + b + ").ec";
   }
+  if (auto u = unionMember(m)) return *u;  // SLV-254
   const FieldDecl* f = asField(m.getMemberDecl());
   if (f == nullptr) return fail("member " + m.getMemberDecl()->getNameAsString());
   if (unusedPointer(f) && !allowUnusedPointer_) return unusedPointerUse(*f);
-  std::string name = f->getNameAsString();
+  std::string name = cField(*f);
   if (m.isArrow())
     if (auto p = arrayPosition(m.getBase())) {  // SLV-134
       if (!*p) return std::unexpected(p->error());
@@ -1082,6 +1083,7 @@ std::optional<Text> Translator::callForm(const CallExpr& c) {
       return "({ " + ct + " " + tmp + " = " + q + "; " + q + " = 0; " + tmp + "; })";
     }
   }
+  if (const Expr* a = activeArgument(&c)) return activeTest(*a);  // SLV-254
   if (oldValue(&c) != nullptr) {  // SLV-51: kopian från ingången
     auto it = olds_.find(&c);
     if (it == olds_.end()) return fail("PORK_OLD outside PORK_POST");
@@ -1176,6 +1178,7 @@ std::optional<Text> Translator::assignmentCall(const CallExpr& c) {
     if (destroysOnAssign(oc->getArg(0)->getType()))
       return fail("assignment of " + oc->getArg(0)->getType().getAsString() +
                   ", which may run a user-provided destructor in a std member (not translated yet)");
+    if (auto s = unionStore(oc->getArg(0), oc->getArg(1))) return *s;  // SLV-254
     TRY(l, expr(oc->getArg(0)));
     TRY(r, movedValue(oc->getArg(1)));
     return "(" + l + " = " + r + ")";
@@ -1665,15 +1668,26 @@ Text Translator::ctorInits(const CXXConstructorDecl& ctor) {
       out += at + part + "\n";
       continue;
     }
+    // STN-268: `i(a)` of an anonymous union member: the union, with i active.
+    if (const IndirectFieldDecl* ind = init->getIndirectMember(); ind != nullptr && ind->getChainingSize() == 2) {
+      const auto* anon = dyn_cast<FieldDecl>(ind->chain()[0]);
+      const auto* member = dyn_cast<FieldDecl>(ind->chain()[1]);
+      const RecordDecl* u = anon != nullptr ? programUnion(anon->getType()) : nullptr;
+      if (u == nullptr || member == nullptr) return fail("member initializer of an anonymous member");
+      TRY(x, fieldInit(*member, e));
+      TRY(v, unionValue(*u, *member, x));
+      out += at + "self->" + cField(*anon) + " = " + v + ";\n";
+      continue;
+    }
     const FieldDecl* f = init->getMember();
     if (f == nullptr) return fail("member initializer");
-    std::string field = "self->" + f->getNameAsString();
+    std::string field = "self->" + cField(*f);
     if (f->getType()->isReferenceType()) {
       const auto* ref = dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
       const auto* p = ref == nullptr ? nullptr : dyn_cast<ParmVarDecl>(ref->getDecl());
-      if (p == nullptr) return fail("reference field '" + f->getNameAsString() + "'");
+      if (p == nullptr) return fail("reference field '" + cField(*f) + "'");
       if (!pointers_.contains(p))
-        return fail("reference field '" + f->getNameAsString() + "' bound to a const reference parameter");
+        return fail("reference field '" + cField(*f) + "' bound to a const reference parameter");
       out += at + field + " = " + varName(*p, p->getFunctionScopeIndex()) + ";\n";
       continue;
     }
@@ -1736,7 +1750,7 @@ Text Translator::baseInit(const CXXCtorInitializer& init, const CXXConstructorDe
   }
   std::string back;
   for (const FieldDecl* f : allFields(*base)) {
-    std::string n = f->getNameAsString();
+    std::string n = cField(*f);
     back += " self->" + n + " = " + t + "." + n + ";";
   }
   return "{ " + build + back + " }";
@@ -2074,6 +2088,7 @@ Text Translator::construct(const CXXConstructExpr& c) {
 // att varje fält har en, är en sådan klass, eller en betrodd typ som
 // optional/vector, vars standardvärde är tomt).
 Text Translator::defaultValue(const CXXRecordDecl& rd) {
+  if (const RecordDecl* u = programUnion(ctx_.getCanonicalTagType(&rd))) return unionDefault(*u);  // SLV-254
   if (auto p = baseConstructorProblem(rd)) return fail(*p);
   TRY(ct, cType(ctx_.getCanonicalTagType(&rd)));
   // SLV-87: designerat, i structens ordning (basernas fält först).
@@ -2102,10 +2117,10 @@ Text Translator::defaultValue(const CXXRecordDecl& rd) {
       TRY(x, defaultValue(*sub->getDefinition()));
       v = x;
     } else {
-      return fail("field '" + f->getNameAsString() + "' of " + recordName(rd) + " without an initializer");
+      return fail("field '" + cField(*f) + "' of " + recordName(rd) + " without an initializer");
     }
-    parts += (parts.empty() ? "." : ", .") + f->getNameAsString() + " = " + v;
-    fields.emplace_back(f->getNameAsString(), v);
+    parts += (parts.empty() ? "." : ", .") + cField(*f) + " = " + v;
+    fields.emplace_back(cField(*f), v);
   }
   if (self) return fieldByField(ct, fields);
   if (parts.empty()) return "(" + ct + "){0}";
@@ -2133,6 +2148,7 @@ Text Translator::fieldByField(const std::string& ct, const std::vector<std::pair
 
 Text Translator::initList(const InitListExpr& il) {
   if (il.isTransparent()) return expr(il.getInit(0));
+  if (auto u = unionList(il)) return *u;  // SLV-254
   std::vector<const Expr*> inits(il.inits().begin(), il.inits().end());
   return aggregateInit(il.getType(), inits, il.hasArrayFiller() ? il.getArrayFiller() : nullptr);
 }

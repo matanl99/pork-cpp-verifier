@@ -1597,6 +1597,7 @@ Text Translator::valueInit(QualType t) {
     return "((" + ct + "){1, " + v + "})";
   }
   if (const auto* spec = variantSpec(t)) return variantDefault(*spec);
+  if (const RecordDecl* u = programUnion(t)) return unionDefault(*u);  // SLV-254
   if (const auto* spec = tupleSpec(t)) {
     TRY(ct, cType(t));
     std::string parts;
@@ -1632,8 +1633,8 @@ Text Translator::valueInit(QualType t) {
       TRY(x, valueInit(f->getType()));
       v = x;
     }
-    parts += (parts.empty() ? "." : ", .") + f->getNameAsString() + " = " + v;
-    fields.emplace_back(f->getNameAsString(), v);
+    parts += (parts.empty() ? "." : ", .") + cField(*f) + " = " + v;
+    fields.emplace_back(cField(*f), v);
   }
   if (self) return fieldByField(ct, fields);
   if (parts.empty()) return "(" + ct + "){0}";

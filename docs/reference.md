@@ -346,7 +346,7 @@ Pork stops with an analysis error (exit 2) before reporting verdicts.
 ### In C
 
 C code includes `<pork/annotations.h>` (C11 or C23). It has `PORK_PRE`,
-`PORK_LOOP_INVARIANT`, `PORK_EQUIVALENT`, `PORK_STONE` and
+`PORK_LOOP_INVARIANT`, `PORK_ACTIVE`, `PORK_EQUIVALENT`, `PORK_STONE` and
 `PORK_TRUSTED`, which work as in C++. Compiled as C++, the header includes
 `<pork/annotations.hpp>`.
 
@@ -804,6 +804,32 @@ for (int cmd : commands) {
   induction (SLV-125) also assumes it where a later round starts: the loop
   is then proved for any length. It is never assumed without that check.
 - Nothing at run time: like the other macros it compiles to nothing.
+
+### `PORK_ACTIVE`: the active member of a union
+
+```cpp
+class Num {
+  enum class Tag : unsigned char { i, d } tag_;
+  union U { int i; double d; } u_;
+ public:
+  int as_int() const { return tag_ == Tag::i ? u_.i : 0; }
+  PORK_INVARIANT(tag_ == Tag::i ? PORK_ACTIVE(u_.i) : PORK_ACTIVE(u_.d));
+};
+```
+
+- `PORK_ACTIVE(u.m)` is true when `m` is the active member of the scalar
+  union `u` (SLV-254). It reads no value. Use it in `PORK_PRE`,
+  `PORK_POST`, `PORK_INVARIANT` and `PORK_LOOP_INVARIANT`.
+- Silver keeps the active member of every union: initialisation and a
+  store to a whole member set it. In C++ a read, a read-modify-write or a
+  reference to a member needs that member active, and so does a store to
+  a part of it (`u.p.x = 1`). In C another member may be read: every byte
+  read shall have been written, and a `_Bool` read shall be 0 or 1.
+- An input union has any member active. Without a contract that says
+  which, a read of one member is a finding.
+- Only a contract: in the program it is `true`, so `pork_invariant()`
+  called by a test does not check it. Elsewhere Silver does not translate
+  the function.
 
 ### `PORK_INVARIANT`: type invariants
 

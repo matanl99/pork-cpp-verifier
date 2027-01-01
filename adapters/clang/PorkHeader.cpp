@@ -90,6 +90,7 @@ std::string_view text(Annotation a) {
     case Annotation::depends: return "pork::depends";
     case Annotation::dependsResult: return "pork::depends_result";
     case Annotation::loopInvariant: return "pork::loop_invariant";
+    case Annotation::active: return "pork::active";
     case Annotation::trusted: return "pork::trusted";
     case Annotation::stone: return "pork::stone";
     case Annotation::invariant: return "pork::invariant";
@@ -114,6 +115,7 @@ bool contractMarker(Annotation annotation) {
     case Annotation::depends:
     case Annotation::dependsResult:
     case Annotation::loopInvariant:
+    case Annotation::active:
       return true;
     default:
       return false;
@@ -147,7 +149,7 @@ namespace {
 constexpr Annotation kAnnotations[] = {
     Annotation::pre,           Annotation::throwsIf, Annotation::provedFor, Annotation::proofValue, Annotation::post,
     Annotation::unchanged,     Annotation::old,       Annotation::depends,           Annotation::dependsResult,
-    Annotation::loopInvariant, Annotation::trusted,   Annotation::stone,             Annotation::invariant,
+    Annotation::loopInvariant, Annotation::active,    Annotation::trusted,   Annotation::stone,     Annotation::invariant,
     Annotation::interfaceContract, Annotation::equivalent, Annotation::queue,        Annotation::effect};
 static_assert(std::size(kAnnotations) == static_cast<std::size_t>(Annotation::effect) + 1,
               "every Annotation in kAnnotations");

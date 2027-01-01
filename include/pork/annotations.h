@@ -45,11 +45,16 @@
 PORK_DETAIL_ANNOTATE("pork::pre") static inline void pork_detail_pre(_Bool c) { (void)c; }
 PORK_DETAIL_ANNOTATE("pork::loop_invariant") static inline void pork_detail_loop_invariant(_Bool c) { (void)c; }
 #define PORK_PRE(...) pork_detail_pre(__VA_ARGS__)
+PORK_DETAIL_ANNOTATE("pork::active") static inline _Bool pork_detail_active(int m, ...) { (void)m; return 1; }
 #define PORK_LOOP_INVARIANT(...) pork_detail_loop_invariant(__VA_ARGS__)
+/* Silver (SLV-254): m is the active member of the scalar union u. */
+#define PORK_ACTIVE(...) pork_detail_active(0, (__VA_ARGS__))
 #define PORK_EQUIVALENT(reference) PORK_DETAIL_ANNOTATE("pork::equivalent", reference)
 #else
 #define PORK_PRE(...) ((void)sizeof((__VA_ARGS__) ? 1 : 0))
 #define PORK_LOOP_INVARIANT(...) ((void)sizeof((__VA_ARGS__) ? 1 : 0))
+/* Only a contract: in the program it is true (the member is not read). */
+#define PORK_ACTIVE(...) ((void)sizeof(__VA_ARGS__), 1)
 #define PORK_EQUIVALENT(reference)
 #endif
 

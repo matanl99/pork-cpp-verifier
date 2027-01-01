@@ -153,8 +153,9 @@ int local_struct_base() {
   return q.z;
 }
 
-// rules: STN-14
-// expect: not-stone: unsupported local declaration: CXXRecord
+// A local scalar union is a type as a local struct is (STN-268).
+// rules: STN-14, STN-268, SLV-254
+// expect: silver
 int local_union() {
   union U {
     int a;

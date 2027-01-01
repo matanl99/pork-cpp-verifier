@@ -89,6 +89,11 @@ std::string interfaceContractName(const CXXMethodDecl& md);
 std::string cFunctionName(const FunctionDecl& fd);
 std::vector<const FieldDecl*> allFields(const CXXRecordDecl& rd);
 const FieldDecl* asField(const ValueDecl* d);
+// A field's name in its C struct. An anonymous union member (STN-268) has
+// none in C++; in C it is pork_anon<k>, k its index (SLV-254).
+inline std::string cField(const FieldDecl& f) {
+  return f.getName().empty() ? "pork_anon" + std::to_string(f.getFieldIndex()) : f.getNameAsString();
+}
 bool isMemberwiseAssign(const CXXOperatorCallExpr& oc);
 
 // SLV-98, SLV-85: fälten som programmet kan läsa. Testramen antar giltighet
@@ -732,6 +737,43 @@ class Translator {
   Text inplaceCall(const CallExpr& c, const CXXMethodDecl& md, const Expr* object, unsigned first,
                    const ClassTemplateSpecializationDecl& spec, std::uint64_t cap);
   Text variantStruct(const ClassTemplateSpecializationDecl& spec);
+  // SLV-254: scalar unions of the program (TranslatorUnions.cpp).
+  const RecordDecl* programUnion(QualType t) const;
+  const RecordDecl* unionOf(const MemberExpr& m) const;
+  Text unionStruct(const RecordDecl& rd);
+  const MemberExpr* unionAccess(const Expr* e) const;
+  std::optional<Text> unionStore(const Expr* lhs, const Expr* rhs);
+  std::optional<Text> unionMember(const MemberExpr& m);
+  Text unionValue(const RecordDecl& u, const FieldDecl& f, const std::string& v);
+  Text unionDefault(const RecordDecl& u);
+  std::optional<Text> unionList(const InitListExpr& il);
+  std::string unionValid(const RecordDecl& u, const std::string& path, const InputStorage& storage);
+  Text activeTest(const Expr& member);
+  // C (SLV-254 (f) to (m)).
+  struct CUnionPlace {
+    std::string slot, pointer, offset, type, setup;
+    const FieldDecl* member = nullptr;
+    std::vector<unsigned> bytes, bools;
+    std::size_t size = 0;
+    std::vector<const FieldDecl*> members;
+  };
+  bool cUnion(const RecordDecl& u) const;
+  std::size_t unionSize(const RecordDecl& u) const;
+  std::optional<std::vector<unsigned>> valueBytes(QualType t) const;
+  std::vector<unsigned> boolBytes(QualType t) const;
+  Text cZero(QualType t);
+  Text cUnionMember(const MemberExpr& m);
+  std::expected<CUnionPlace, std::string> cUnionPlace(const MemberExpr& m, const Expr* x);
+  std::string cUnionReadChecks(const CUnionPlace& p);
+  std::string cUnionWrites(const CUnionPlace& p, bool whole);
+  std::optional<Text> cUnionRead(const CastExpr& c);
+  Text cUnionStore(const MemberExpr& m, const Expr* lhs, const Expr* rhs);
+  std::optional<Text> cUnionUpdate(const Expr* e);
+  std::map<const MemberExpr*, std::string> cUnionSlot_;
+  std::map<const Expr*, std::string> exprOverrides_;
+  std::set<const Expr*> updating_;
+  // The union accesses whose part a plain assignment stores to (SLV-254 (b)).
+  std::set<const MemberExpr*> partStores_;
   std::expected<std::size_t, std::string> altIndex(const ClassTemplateSpecializationDecl& spec, QualType t);
   Text variantOf(const ClassTemplateSpecializationDecl& spec, std::size_t k, const std::string& value);
   Text variantDefault(const ClassTemplateSpecializationDecl& spec);

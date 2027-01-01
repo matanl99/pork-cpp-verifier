@@ -1373,8 +1373,11 @@ Text Translator::declStatement(const DeclStmt* d, const std::string& at) {
     // names; a local class is an ordinary class, written by cType where
     // used, its member functions translated as other callees.
     if (isa<EnumDecl, NamespaceAliasDecl, UsingEnumDecl>(decl)) continue;
+    // SLV-254: a local union too, written by cType (unionStruct).
+    if (const auto* rd = dyn_cast<RecordDecl>(decl); rd != nullptr && rd->isUnion() && rd->isThisDeclarationADefinition())
+      continue;
     if (const auto* rd = dyn_cast<CXXRecordDecl>(decl);
-        rd != nullptr && rd->isThisDeclarationADefinition() && !rd->isUnion() && !rd->isLambda())
+        rd != nullptr && rd->isThisDeclarationADefinition() && !rd->isLambda())
       continue;
     // SLV-102: `using T = ...;`, `typedef ... T;`: ingen C-kod, cType ser
     // igenom aliaset där det används. (En variabel längd har Stone avböjt.)

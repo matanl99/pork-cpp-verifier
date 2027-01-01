@@ -164,6 +164,8 @@ template <typename... T>
 template <typename... T>
 [[clang::annotate("pork::depends_result")]] constexpr void depends_result(const T&...) noexcept {}
 [[clang::annotate("pork::loop_invariant")]] constexpr void loop_invariant(bool) noexcept {}
+template <typename T>
+[[clang::annotate("pork::active")]] constexpr bool active(const T&) noexcept { return true; }
 }  // namespace pork
 #define PORK_THROWS_IF(E, ...) ::pork::throws_if<E>(__VA_ARGS__)
 #define PORK_PRE(...) ::pork::pre(__VA_ARGS__)
@@ -179,6 +181,8 @@ template <typename... T>
 // Silver (SLV-125): the first statement of a loop body; holds at the start of
 // every round. Checked, never assumed without proof.
 #define PORK_LOOP_INVARIANT(...) ::pork::loop_invariant(__VA_ARGS__)
+// Silver (SLV-254): m is the active member of the scalar union u; reads no value.
+#define PORK_ACTIVE(...) ::pork::active(__VA_ARGS__)
 #define PORK_INVARIANT(...)                                                              \
   [[clang::annotate("pork::invariant")]] bool pork_invariant() const { return (__VA_ARGS__); } \
   static_assert(true)
@@ -217,6 +221,8 @@ int names(const T&...);  // only inside sizeof: the compiler checks the names, n
 #define PORK_UNCHANGED(...) static_cast<void>(sizeof(__VA_ARGS__))
 #define PORK_OLD(...) (__VA_ARGS__)
 #define PORK_LOOP_INVARIANT(...) static_cast<void>(sizeof(::pork::detail::pre(__VA_ARGS__)))
+// Only a contract: in the program it is true (the member is not read).
+#define PORK_ACTIVE(...) (static_cast<void>(sizeof(__VA_ARGS__)), true)
 #define PORK_INVARIANT(...)                                     \
   bool pork_invariant() const { return (__VA_ARGS__); } \
   static_assert(true)

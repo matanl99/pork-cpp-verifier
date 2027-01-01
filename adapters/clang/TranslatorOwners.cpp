@@ -1663,7 +1663,7 @@ Text Translator::clearMoved(QualType t, const std::string& path, int depth) {
   if (rd == nullptr || !rd->hasDefinition() || pork::library::systemDeclaration(*rd->getDefinition())) return out;
   for (const FieldDecl* f : allFields(*rd->getDefinition()))
     if (!f->getType()->isReferenceType()) {
-      TRY(x, clearMoved(f->getType(), path + "." + f->getNameAsString(), depth + 1));
+      TRY(x, clearMoved(f->getType(), path + "." + cField(*f), depth + 1));
       out += x;
     }
   return out;
@@ -2151,10 +2151,7 @@ Text Translator::tupleCall(const CallExpr& c, const CXXMethodDecl& md, const Exp
 Text Translator::record(const CXXRecordDecl& decl) {
   const CXXRecordDecl* rd = decl.getDefinition();
   if (rd == nullptr) return fail("incomplete type " + recordName(decl));
-  // STN-268: Stone takes scalar unions; Silver does not check the active
-  // member yet (SLV-254), so no union is translated.
-  if (rd->isUnion() && !pork::library::systemDeclaration(*rd))
-    return fail("union " + recordName(*rd) + " is not supported yet");
+  if (rd->isUnion() && !pork::library::systemDeclaration(*rd)) return unionStruct(*rd);  // SLV-254
   if (const auto* spec = dyn_cast<ClassTemplateSpecializationDecl>(rd);
       spec != nullptr && pork::library::systemDeclaration(*rd))  // SLV-76
     for (QualType a : tupleElements(*spec))  // också ett pack (tuple, variant)
@@ -2264,21 +2261,21 @@ Text Translator::record(const CXXRecordDecl& decl) {
       unsigned width = f->getBitWidthValue();
       uint64_t intBits = ctx_.getTypeSize(ctx_.IntTy);
       if (ft->isBooleanType()) {
-        fields += "  _Bool " + f->getNameAsString() + " : " + std::to_string(width) + ";\n";
+        fields += "  _Bool " + cField(*f) + " : " + std::to_string(width) + ";\n";
       } else if (ft->isIntegerType() && !ft->isEnumeralType() && width >= 1 && width <= intBits &&
                  width <= ctx_.getTypeSize(ft)) {
-        fields += std::string("  ") + (ft->isSignedIntegerType() ? "int " : "unsigned int ") + f->getNameAsString() +
+        fields += std::string("  ") + (ft->isSignedIntegerType() ? "int " : "unsigned int ") + cField(*f) +
                   " : " + std::to_string(width) + ";\n";
       } else {
-        return fail("bit-field '" + f->getNameAsString() + "' of type " + f->getType().getAsString() + " and width " +
+        return fail("bit-field '" + cField(*f) + "' of type " + f->getType().getAsString() + " and width " +
                     std::to_string(width));
       }
-      if (!names.insert(f->getNameAsString()).second)
-        return fail("field '" + f->getNameAsString() + "' of " + recordName(*rd) + " hides a base class field");
+      if (!names.insert(cField(*f)).second)
+        return fail("field '" + cField(*f) + "' of " + recordName(*rd) + " hides a base class field");
       continue;
     }
-    if (!names.insert(f->getNameAsString()).second)
-      return fail("field '" + f->getNameAsString() + "' of " + recordName(*rd) + " hides a base class field");
+    if (!names.insert(cField(*f)).second)
+      return fail("field '" + cField(*f) + "' of " + recordName(*rd) + " hides a base class field");
     std::string ft;
     if (const auto* ref = f->getType()->getAs<LValueReferenceType>()) {
       // Referensfält: en kontextreferens blir en pekare (harnessen pekar på
@@ -2306,12 +2303,12 @@ Text Translator::record(const CXXRecordDecl& decl) {
     } else if (unusedPointer(f)) {
       ft = unusedPointerStruct();
     } else if (exposesShared(f->getType())) {  // SLV-118: only locals are owners in the model
-      return fail("field '" + f->getNameAsString() + "' of type holding a std::shared_ptr (not translated yet)");
+      return fail("field '" + cField(*f) + "' of type holding a std::shared_ptr (not translated yet)");
     } else {
       TRY(t, cType(f->getType()));
       ft = t;
     }
-    fields += "  " + ft + " " + f->getNameAsString() + ";\n";
+    fields += "  " + ft + " " + cField(*f) + ";\n";
   }
   if (fields.empty()) fields = "  char pork_empty;\n";
   out_.decls.emplace_back(name, name + " {\n" + fields + "};\n");

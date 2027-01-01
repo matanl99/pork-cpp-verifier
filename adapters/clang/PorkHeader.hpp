@@ -53,6 +53,7 @@ enum class Annotation {
   depends,        // pork::depends, PORK_DEPENDS
   dependsResult,  // pork::depends_result, PORK_DEPENDS_RESULT
   loopInvariant,  // pork::loop_invariant, PORK_LOOP_INVARIANT
+  active,         // pork::active, PORK_ACTIVE
   // Marks on the project's own declarations.
   trusted,            // PORK_TRUSTED
   stone,              // PORK_STONE

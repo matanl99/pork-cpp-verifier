@@ -2049,8 +2049,12 @@ Reason Checker::declStmt(const DeclStmt* ds) {
     // default member initialisers: it sees no automatic variable of the
     // function ([class.local]), so it is an ordinary class whose member
     // functions are checked as any other (as callees where used).
+    // A local union definition is a type too: a variable of it is checked
+    // as any union (STN-268), also in C.
+    if (const auto* rd = dyn_cast<RecordDecl>(d); rd != nullptr && rd->isUnion() && rd->isThisDeclarationADefinition())
+      continue;
     if (const auto* rd = dyn_cast<CXXRecordDecl>(d);
-        rd != nullptr && rd->isThisDeclarationADefinition() && !rd->isUnion() && !rd->isLambda())
+        rd != nullptr && rd->isThisDeclarationADefinition() && !rd->isLambda())
       continue;
     const auto* vd = dyn_cast<VarDecl>(d);
     if (vd == nullptr)

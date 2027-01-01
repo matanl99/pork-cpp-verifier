@@ -128,7 +128,8 @@ std::string displayName(const FunctionDecl& fd) {
 
 bool isContractHelper(const FunctionDecl& fd) {
   for (Annotation a : {Annotation::pre, Annotation::throwsIf, Annotation::provedFor, Annotation::post, Annotation::unchanged,
-                       Annotation::old, Annotation::depends, Annotation::dependsResult, Annotation::loopInvariant})
+                       Annotation::old, Annotation::depends, Annotation::dependsResult, Annotation::loopInvariant,
+                       Annotation::active})
     if (hasAnnotation(fd, a)) return true;
   return false;
 }
@@ -454,6 +455,15 @@ const Expr* oldValue(const Expr* e) {
   const Expr* arg = c->getArg(0)->IgnoreImplicit();
   if (const auto* m = dyn_cast<MaterializeTemporaryExpr>(arg)) arg = m->getSubExpr()->IgnoreImplicit();
   return arg;
+}
+
+const Expr* activeArgument(const Expr* e) {
+  const auto* c = e != nullptr ? dyn_cast<CallExpr>(e->IgnoreParenImpCasts()) : nullptr;
+  if (c == nullptr || c->getNumArgs() == 0) return nullptr;
+  const FunctionDecl* callee = c->getDirectCallee();
+  if (callee == nullptr || !hasAnnotation(*callee, Annotation::active)) return nullptr;
+  // C: pork_detail_active(0, (u.m)).
+  return c->getArg(c->getNumArgs() - 1)->IgnoreParenImpCasts();
 }
 
 // Namnet som matchas mot trust-listan: kvalificerat, utan templateargument.
