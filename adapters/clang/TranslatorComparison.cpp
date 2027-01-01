@@ -5,6 +5,8 @@
 #include "FloatingMode.hpp"
 #include "LocalCheck.hpp"
 #include "Span.hpp"
+#include "Intrinsics.hpp"
+#include "VectorPlace.hpp"
 
 #include <cstdint>
 
@@ -96,13 +98,51 @@ std::optional<llvm::APSInt> declared(const Stmt* s, QualType t, const VarDecl*& 
   return intValue(var->getInit(), ctx);
 }
 
-// q reads its part only as part[j] with a constant j below its size, so
-// that its result depends on the values of the elements, not their places.
+// q reads its part only as part[j] with a constant j below its size, or
+// with one vector load of the whole part (a listed load, not one that
+// merges into another vector, at part.data() or &part[0], of size *
+// sizeof(T) bytes), so that
+// its result depends on the values of the elements, not their places.
 bool readsByIndex(const FunctionDecl& q, unsigned size, const ASTContext& ctx) {
   const ParmVarDecl* part = q.getParamDecl(1);
-  unsigned uses = 0, indexed = 0;
+  unsigned uses = 0, indexed = 0, loads = 0;
+  auto refs = [&](this auto&& self, const Stmt* s) -> unsigned {
+    unsigned n = 0;
+    if (const auto* ref = dyn_cast<DeclRefExpr>(s); ref != nullptr && ref->getDecl() == part) ++n;
+    for (const Stmt* child : s->children())
+      if (child != nullptr) n += self(child);
+    return n;
+  };
+  // The pointer argument of a load of the whole part, or nullptr.
+  auto wholeLoad = [&](const CallExpr& c) -> const Expr* {
+    if (!intrinsicCall(c, ctx)) return nullptr;
+    auto mem = memoryIntrinsic(c.getDirectCallee()->getName());
+    if (!mem || mem->store || mem->form == MemoryIntrinsic::Form::mergeLow ||
+        mem->form == MemoryIntrinsic::Form::mergeHigh || mem->pointer >= c.getNumArgs())
+      return nullptr;
+    auto place = vectorPlace(c.getArg(mem->pointer), ctx);
+    if (!place || variable(place->buffer) != part) return nullptr;
+    if (place->offset != nullptr) {
+      auto k = intValue(place->offset, ctx);
+      if (!k || !k->isZero()) return nullptr;
+    }
+    if (place->element.isNull() ||
+        mem->bytes != std::uint64_t{size} * ctx.getTypeSizeInChars(place->element).getQuantity())
+      return nullptr;
+    return c.getArg(mem->pointer);
+  };
   auto walk = [&](this auto&& self, const Stmt* s) -> void {
     if (s == nullptr) return;
+    if (const auto* c = dyn_cast<CallExpr>(s); c != nullptr && c->getDirectCallee() != nullptr)
+      if (const Expr* at = wholeLoad(*c)) {
+        ++loads;
+        const unsigned n = refs(at);
+        uses += n;
+        indexed += n;
+        for (unsigned i = 0; i < c->getNumArgs(); ++i)
+          if (c->getArg(i) != at) self(c->getArg(i));
+        return;
+      }
     if (const auto* ref = dyn_cast<DeclRefExpr>(s); ref != nullptr && ref->getDecl() == part) ++uses;
     if (const auto* call = dyn_cast<CXXOperatorCallExpr>(s);
         call != nullptr && call->getOperator() == OO_Subscript && call->getNumArgs() == 2 &&
@@ -113,7 +153,7 @@ bool readsByIndex(const FunctionDecl& q, unsigned size, const ASTContext& ctx) {
     for (const Stmt* child : s->children()) self(child);
   };
   walk(q.getBody());
-  return uses == indexed;
+  return uses == indexed && loads <= 1;
 }
 
 }  // namespace

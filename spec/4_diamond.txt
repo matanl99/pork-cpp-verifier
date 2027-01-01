@@ -170,8 +170,12 @@ is the one statement, with or without braces; and r, q and r2 are free
 functions defined in the unit of the function that calls them, not variadic, whose parameters
 are A and T (q: A and std::span<const T, C>) by value and whose result is
 A. q shall use its part only as `part[j]` with a constant j < C (no
-data(), begin(), subspan or other use), so that its result depends on the
-values of the elements and not on where they are. r, q and r2 are the
+data(), begin(), subspan or other use), or as the position of at most one
+vector load (STN-273) of the whole part: a listed load that does not merge
+into another vector, at `part.data()` or `&part[0]` under the one cast,
+reading exactly C * sizeof(T) bytes; so that its result depends on the
+values of the elements and not on where they are. A load of fewer bytes,
+two loads, or a load at another offset leave the form. r, q and r2 are the
 declarations the calls name, bound by USR as in the Silver proofs of R and
 I. The steps shall be Silver on their own without PORK_PRE, without a size
 bound and without a proof for some inputs only; R and I shall have no
