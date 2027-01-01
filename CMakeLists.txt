@@ -36,6 +36,10 @@ configure_file(core/StdAllocText.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/St
 configure_file(summaries/stack.txt ${CMAKE_CURRENT_BINARY_DIR}/generated/stack.txt COPYONLY)
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/summaries/stack.txt PORK_STACK_SUMMARY)
 configure_file(core/StackSummary.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/StackSummary.cpp @ONLY)
+# summaries/heap.txt is built into the binary (SLV-259, the heap summary data).
+configure_file(summaries/heap.txt ${CMAKE_CURRENT_BINARY_DIR}/generated/heap.txt COPYONLY)
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/summaries/heap.txt PORK_HEAP_SUMMARY)
+configure_file(core/HeapSummaryText.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/HeapSummaryText.cpp @ONLY)
 add_library(pork_core STATIC
   core/Classify.cpp
   core/Stone.cpp
@@ -53,9 +57,11 @@ add_library(pork_core STATIC
   core/Assumptions.cpp
   core/Receipt.cpp
   core/StackUsage.cpp
+  core/HeapSummary.cpp
   core/StdAlloc.cpp
   core/Allocation.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/generated/StackSummary.cpp
+  ${CMAKE_CURRENT_BINARY_DIR}/generated/HeapSummaryText.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/generated/StdSummaries.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/generated/StdAllocText.cpp)
 target_include_directories(pork_core PUBLIC core)
@@ -187,6 +193,7 @@ add_library(pork_clang STATIC
   adapters/clang/TranslatorHarness.cpp
   adapters/clang/TranslatorOracle.cpp
   adapters/clang/TranslatorOwners.cpp
+  adapters/clang/TranslatorHeap.cpp
   adapters/clang/TranslatorShared.cpp
   adapters/clang/TranslatorVectors.cpp
   adapters/clang/TranslatorContracts.cpp
@@ -357,6 +364,7 @@ add_executable(pork_unit_tests
   tests/unit/OwnerSlotTest.cpp
   tests/unit/ReceiptTest.cpp
   tests/unit/StackUsageTest.cpp
+  tests/unit/HeapSummaryTest.cpp
   tests/unit/ContractReadingsTest.cpp
   tests/unit/LoanSummariesTest.cpp
   tests/unit/FlowTest.cpp

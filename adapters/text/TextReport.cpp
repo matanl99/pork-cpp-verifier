@@ -212,7 +212,7 @@ std::string heapLine(const Verdict& v) {
   if (!v.heapShown) return {};
   if (!v.heapBound) return "heap unknown (" + v.heapUnknown + ")";
   std::string line = "heap <= " + std::to_string(*v.heapBound) + " bytes (requested";
-  if (v.heapUpToSize && v.sizeBound != 0) line += ", up to " + std::to_string(v.sizeBound) + " elements";
+  if (v.heapUpTo != 0) line += ", up to " + std::to_string(v.heapUpTo) + " elements";
   return line + ")";
 }
 

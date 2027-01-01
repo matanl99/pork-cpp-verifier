@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Ports.hpp"
+#include "HeapSummary.hpp"
 
 #include <string>
 #include <functional>
@@ -56,6 +57,7 @@ struct StackOptions {
   std::optional<std::uint64_t> limit{};             // SLV-256: --stack-limit
   std::uint64_t threadStack = 8 * 1024 * 1024;     // SLV-257: --thread-stack
   bool heap = false;                               // SLV-258 to SLV-261: --heap
+  HeapSummary heapSummary{};                       // SLV-259: summaries/heap.txt
 };
 
 // `silverFunctions` (--silver-function, SLV-100): bevisaren körs bara för

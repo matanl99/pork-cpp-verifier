@@ -2,6 +2,7 @@
 
 #include "Facts.hpp"
 #include "Flow.hpp"
+#include "HeapSummary.hpp"
 #include "Ports.hpp"
 #include "ProofBatch.hpp"
 
@@ -54,6 +55,15 @@ std::vector<std::string> uncheckedItems(const std::vector<ProgramCheck>& checks,
 // selfTest: varje utdata tappar ett beroende innan provet (då ska hål synas).
 void flowOracle(const FactsMap& facts, std::map<std::string, Verdict>& verdicts,
                 const std::map<std::string, FlowSummary>& flows, IProver& prover, unsigned jobs, bool selfTest = false,
+                const std::function<void(std::size_t done, std::size_t total)>& progress = {});
+
+// SLV-258 to SLV-260 (--heap): the heap bound of each verdict that shows a
+// heap line and has neither a bound nor a reason yet (heapShown, after
+// STN-270 gave its answers). Each such function is translated with the
+// counters of SLV-259 (CFunction::heapEntry), and heap queries look for
+// the bound; otherwise heapUnknown says why there is none.
+void heapBounds(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, const HeapSummary& summary,
+                IProver& prover, unsigned jobs,
                 const std::function<void(std::size_t done, std::size_t total)>& progress = {});
 
 }  // namespace pork

@@ -226,6 +226,13 @@ inline constexpr const char* kExitGuardMarker = "pork: exit guard question";
 // GLD-8: the goldEntry of a [[noreturn]] declared exit, which is never run.
 inline constexpr const char* kNoNormalExit = "/* GLD-8: no normal exit */\n";
 inline constexpr const char* kOracleMarker = "pork flow oracle";
+
+// SLV-260: a heap query is the proof program with `#define PORK_HEAP_BOUND
+// <b>` first and the root's heapEntry, which asserts this after the call.
+// The harness gives the peak (and the overflow flag) as trace inputs.
+inline constexpr const char* kHeapMarker = "pork: heap bound";
+inline constexpr const char* kHeapPeakInput = "pork heap peak";
+inline constexpr const char* kHeapOverflowInput = "pork heap overflow";
 inline bool isProofProgram(std::string_view program) {
   return !program.starts_with("#define PORK_REACH_") && program.find(kSatisfiableMarker) == std::string_view::npos &&
          program.find(kUniqueMarker) == std::string_view::npos &&
@@ -509,6 +516,11 @@ struct CFunction {
   // not reach counts as reached when the harness proves the lambda for
   // every argument and reaches it.
   std::string lambdaEntry;
+  // SLV-259 (--heap): the entry with SLV-260's property after the call,
+  // and the first request of the function that the translation does not
+  // count ("new Cell at line 7 is not counted yet"); empty without --heap.
+  std::string heapEntry{};
+  std::string heapUncounted{};
   std::set<std::size_t> lambdaReach;
   // SLV-52: the ids in `reach` of each lambda instance that only std::visit's
   // dispatch calls, one set per alternative. [variant.visit] instantiates
@@ -1038,9 +1050,9 @@ struct Verdict {
   bool heapShown = false;
   std::optional<std::uint64_t> heapBound{};
   std::string heapUnknown{};
-  // The bound rests on --vector-bound (a proof up to N elements); a 0 from
-  // STN-270 does not.
-  bool heapUpToSize = false;
+  // N when the bound rests on --vector-bound (a heap query whose model
+  // bounds a size to N elements); a 0 from STN-270 does not.
+  unsigned heapUpTo = 0;
   // DIA-8 (--silver-via-equivalent): Silver for every length through the
   // round comparison with this reference (its name), where the function's
   // own proof was bounded: `silver (via PORK_EQUIVALENT(ref))`.

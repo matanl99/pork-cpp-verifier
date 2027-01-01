@@ -377,9 +377,9 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
 
   // SLV-258, SLV-261: the heap bound of each verdict of Silver or above.
   // A function that allocates nothing (STN-270) has 0 with the answer's
-  // assumptions; the model of SLV-259 does not count any allocation yet,
-  // so every other bound is unknown, with the first allocation.
-  if (stack.heap)
+  // assumptions, without a proof; the others are looked for with heap
+  // queries (SLV-259, SLV-260).
+  if (stack.heap) {
     for (auto& [usr, v] : verdict) {
       auto f = facts->find(usr);
       if (f == facts->end() || !inScope(f->second) || v.kind != Verdict::Kind::silver) continue;
@@ -387,12 +387,15 @@ int analyse(IFactsSource& source, const TrustList& trust, IReport& report, IProv
       if (v.allocationAnswered && !v.allocation) {
         v.heapBound = 0;
         for (const std::string& a : v.allocationAssumed) v.assumptions.insert(Assumption(a));
-      } else if (v.allocation) {
-        v.heapUnknown = allocationText(*v.allocation) + " is not counted yet";
-      } else {
+      } else if (!v.allocationAnswered) {
         v.heapUnknown = "its allocations are not known";
       }
     }
+    if (prover != nullptr) {
+      auto progress = [&](std::size_t done, std::size_t total) { report.progress("heap queries done", done, total); };
+      heapBounds(*facts, verdict, stack.heapSummary, *prover, jobs, progress);
+    }
+  }
 
   std::vector<const FunctionFacts*> order;
   order.reserve(facts->size());

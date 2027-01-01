@@ -979,8 +979,10 @@ std::expected<void, std::string> Translator::buildEntries(const RunState& s, Tra
     const auto& peer = frame.inputs[1].a.argument;
     entryArgs = receiver + ", (" + nondet("_Bool") + " ? " + receiver + " : " + peer + ")";
   }
-  out_.entry = defineFunction(s, frame, out_.name + "__entry", true) + "void pork_harness(void)\n{\n" + frame.setupA +
-               frame.traceInputs + "  " + out_.name + "__entry(" + entryArgs + ");\n}\n";
+  const std::string harness = defineFunction(s, frame, out_.name + "__entry", true) + "void pork_harness(void)\n{\n" +
+                              frame.setupA + frame.traceInputs + "  " + out_.name + "__entry(" + entryArgs + ");\n";
+  out_.entry = harness + "}\n";
+  heapEntry(harness);
   if (!lambdaProbes_.empty()) out_.lambdaEntry = "void pork_harness(void)\n{\n" + lambdaProbes_ + "}\n";
   return {};
 }
@@ -1214,6 +1216,7 @@ std::expected<CFunction, std::string> Translator::run() {
     buildComparison(signature, frame, state.pre, state.proofConditionText);
     // The model's bounds, for a receiver whose class has a string field.
     addBoundDecls();
+    findUncountedRequests();
     return out_;
   }
   buildDefinition(state, frame);
@@ -1235,6 +1238,7 @@ std::expected<CFunction, std::string> Translator::run() {
   // step, and the steps of loops here that other units define.
   if (!state.holds.empty()) out_.step = ownStepContract(fd_);
   out_.stepsWanted = stepsWanted_;
+  findUncountedRequests();
   return out_;
 }
 

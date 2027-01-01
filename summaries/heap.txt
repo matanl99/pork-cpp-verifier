@@ -1,0 +1,16 @@
+# Heap summary data (SLV-259): the library operations whose heap --heap
+# counts, and the constants they use. A # starts a comment to the end of
+# the line. Each line is one of:
+#
+#   member C::m <rule> [section]   rule: grow (an insertion, by the growth
+#                                  rule), exact (requests exactly the new
+#                                  size), none (makes no new request) or
+#                                  shrink
+#   constant <name> <value> [section]
+#
+# The sizes follow libstdc++ and the Itanium C++ ABI, which the verdict
+# names (`assuming libstdc++ allocation sizes`). A library operation
+# without a member line makes the bound unknown; no member is counted yet.
+
+constant cookie 8 [expr.new]
+constant small_string 15 [basic.string]

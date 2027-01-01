@@ -683,7 +683,8 @@ Text Translator::localArrayNew(const CXXNewExpr& n, QualType t) {
     bounded = "__CPROVER_assume(" + length + " <= " + inputBound(false) + "); ";
   }
   return "({ " + lt + " " + len + " = " + count + "; " + check(fits, "array new length out of range") +
-         "; __CPROVER_assume(" + fits + "); " + bounded + localArrayLength() + " = " + length + "; pork_astore_" +
+         "; __CPROVER_assume(" + fits + "); " + bounded + heapArrayRequest(n, length, t) + localArrayLength() +
+         " = " + length + "; pork_astore_" +
          varName(*options_.localOwnership->owner()) + "; })";
 }
 
@@ -717,8 +718,8 @@ Text Translator::localNew(const CXXNewExpr& n) {
   TRY(v, newValue(n, t));
   out_.decls.emplace_back("proto:malloc", "void *malloc(unsigned long);\n");
   std::string k = "pork_new" + std::to_string(++loops_);
-  return "({ " + ct + " *" + k + " = (" + ct + " *)malloc(sizeof(" + ct + ")); __CPROVER_assume(" + k + " != 0); *" +
-         k + " = " + v + "; " + k + "; })";
+  return "({ " + heapRequest(n, heapBytes(t)) + ct + " *" + k + " = (" + ct + " *)malloc(sizeof(" + ct +
+         ")); __CPROVER_assume(" + k + " != 0); *" + k + " = " + v + "; " + k + "; })";
 }
 
 Text Translator::localDelete(const CXXDeleteExpr& d) {
@@ -727,7 +728,8 @@ Text Translator::localDelete(const CXXDeleteExpr& d) {
     if (!localArrayOwned(d.getArgument()) || !d.getDestroyedType()->isArithmeticType())
       return fail("delete[] of a local owner (not translated yet)");
     TRY(x, expr(d.getArgument()));
-    return "(void)" + x;
+    if (!options_.heap) return "(void)" + x;
+    return "({ " + heapArrayRelease(localArrayLength(), d.getDestroyedType()) + "(void)" + x + "; })";
   }
   QualType t = d.getDestroyedType().getUnqualifiedType();
   TRY(x, expr(d.getArgument()));
@@ -740,7 +742,9 @@ Text Translator::localDelete(const CXXDeleteExpr& d) {
     destroy = destructorCall(*dd, k) + " ";
   }
   TRY(pt, cType(t));
-  return "({ " + pt + " *" + k + " = " + x + "; " + destroy + "free(" + k + "); (void)0; })";
+  // SLV-259: deleting a null pointer releases nothing.
+  const std::string release = options_.heap ? "if (" + k + ") " + heapRelease(heapBytes(t)) : "";
+  return "({ " + pt + " *" + k + " = " + x + "; " + destroy + release + "free(" + k + "); (void)0; })";
 }
 
 // Värdet som ett ägande fält får: new T(...), en nollpekare.
@@ -788,11 +792,13 @@ Text Translator::ownedValue(const FieldDecl& f, const Expr* e) {
   if (n == nullptr) return fail("this value of the owning field '" + f.getNameAsString() + "' (not translated yet)");
   if (n->isArray() && arrayLength(f)) {
     TRY(count, expr(*n->getArraySize()));
-    return "({ unsigned long pork_len = " + count + "; PORK_LIMIT(pork_len <= " + bound() +
-           ", " + quoted(vectorGrowMessage("owning array")) + "); (" + ct + "){1, pork_len, {0}}; })";
+    return "({ unsigned long pork_len = " + count + "; PORK_LIMIT(pork_len <= " + bound() + ", " +
+           quoted(vectorGrowMessage("owning array")) + "); " +
+           heapArrayRequest(*n, "pork_len", n->getAllocatedType()) + "(" + ct + "){1, pork_len, {0}}; })";
   }
   if (n->isArray() || n->getNumPlacementArgs() != 0) return fail("this new-expression");
   TRY(v, newValue(*n, t));
+  if (options_.heap) return "({ " + heapRequest(*n, heapBytes(t)) + "((" + ct + "){1, " + v + "}); })";
   return "((" + ct + "){1, " + v + "})";
 }
 
@@ -1602,6 +1608,7 @@ Text Translator::uniqueArrayMake(const CallExpr& c, QualType elem) {
   std::string t = "pork_ua" + k, count = "pork_uan" + k, i = "pork_uak" + k;
   return "({ unsigned long " + count + " = (unsigned long)(" + n + "); " + ct + " " + t + " = ((" + ct + "){0}); " +
          "PORK_LIMIT(" + count + " <= " + bound() + ", " + quoted(vectorGrowMessage(kUniqueArray)) + "); " +
+         heapArrayRequest(c, count, elem) +
          "for (unsigned long " + i + " = 0; " + i + " < " + count + " && " + i + " < " + bound() + "; ++" + i + ") " +
          t + ".data[" + i + "] = " + v + "; " + t + ".has = 1; " + t + ".size = " + count + " <= " + bound() + " ? " +
          count + " : " + bound() + "; " + t + "; })";
@@ -1795,12 +1802,15 @@ std::optional<Text> Translator::uniqueFunction(const CallExpr& c, const Function
       return uniqueArrayMake(c, QualType(et, 0));
     auto ct = cType(c.getType());
     if (!ct) return Text(std::unexpected(ct.error()));
+    // SLV-259: make_unique<T> requests sizeof(T) ([unique.ptr.create]: new T).
+    const std::string request = heapRequest(c, heapBytes(t));
+    auto counted = [&](std::string text) { return request.empty() ? text : "({ " + request + text + "; })"; };
     // SLV-190: the owner keeps only that it owns an object, so the object
     // is built (its constructor runs, with its precondition) and dropped.
     if (polymorphicPointee(c.getType()) != nullptr) {
       auto built = polymorphicObject(c, callee, "pork_mu" + std::to_string(++loops_));
       if (!built) return built;
-      return Text("({ " + *built + " ((" + *ct + "){1}); })");
+      return Text(counted("({ " + *built + " ((" + *ct + "){1}); })"));
     }
     // SLV-77: en egen konstruktor av T med argumenten.
     if (const auto* ce = makeUniqueConstruct(callee); ce != nullptr && ce->getConstructor()->isUserProvided() &&
@@ -1813,13 +1823,13 @@ std::optional<Text> Translator::uniqueFunction(const CallExpr& c, const Function
       if (!call) return call;
       // Konstruktorn fyller i temporären; före den har den ett godtyckligt
       // värde, aldrig ett oinitierat (cbmc 6.11.0, unionkopior).
-      return Text("({ " + *vt + " " + tmp + " = " + nondet(*vt) + "; " + *call + "; ((" + *ct + "){1, " + tmp +
-                  "}); })");
+      return Text(counted("({ " + *vt + " " + tmp + " = " + nondet(*vt) + "; " + *call + "; ((" + *ct + "){1, " +
+                          tmp + "}); })"));
     }
     if (c.getNumArgs() == 0) {
       auto v = valueInit(t);
       if (!v) return v;
-      return Text("((" + *ct + "){1, " + *v + "})");
+      return Text(counted("((" + *ct + "){1, " + *v + "})"));
     }
     if (c.getNumArgs() == 1) {
       QualType at = c.getArg(0)->getType().getNonReferenceType().getUnqualifiedType();
@@ -1827,7 +1837,7 @@ std::optional<Text> Translator::uniqueFunction(const CallExpr& c, const Function
           (t->isArithmeticType() && at->isArithmeticType())) {
         auto v = optionalPayload(c.getArg(0), t);
         if (!v) return v;
-        return Text("((" + *ct + "){1, " + *v + "})");
+        return Text(counted("((" + *ct + "){1, " + *v + "})"));
       }
     }
     return Text(fail("std::make_unique with these arguments (not translated yet)"));

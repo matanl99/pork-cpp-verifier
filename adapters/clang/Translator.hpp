@@ -464,6 +464,19 @@ class Translator {
   Text localArrayStorage(const CXXNewExpr& n);
   Text localArrayElement(const ArraySubscriptExpr& a);
   bool localArrayOwned(const Expr* base) const;
+  // SLV-259 (--heap): the counter statements for a request of `bytes`, or
+  // of `count` elements of `element`, which `at` makes, and for a release.
+  // Empty without --heap. heapCounted_ holds what was counted; the rest
+  // is CFunction::heapUncounted.
+  std::string heapRequest(const Expr& at, const std::string& bytes);
+  std::string heapArrayRequest(const Expr& at, const std::string& count, QualType element);
+  std::string heapRelease(const std::string& bytes);
+  std::string heapArrayRelease(const std::string& count, QualType element);
+  std::string heapBytes(QualType t) const;
+  void heapDecls();
+  void heapEntry(const std::string& harness);
+  void findUncountedRequests();
+  std::set<const Expr*> heapCounted_;
   bool unusedPointer(const FieldDecl* f);
   bool observedPointer(const FieldDecl* f);
   bool observedPointee(QualType pointer, bool writable = false);

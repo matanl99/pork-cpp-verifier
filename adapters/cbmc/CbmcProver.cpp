@@ -677,7 +677,10 @@ CbmcProver::Attempt CbmcProver::attempt(const std::string& program, const std::s
   }
   // SLV-52: a self-test's answer is which properties fail, not their traces.
   auto queryOptions = options_;
-  if (program.starts_with("#define PORK_DIAMOND_QUERY ") || program.contains(kUniqueMarker)) queryOptions.counterexample = true;
+  // SLV-260: a heap query's counterexample gives the peak it reached.
+  if (program.starts_with("#define PORK_DIAMOND_QUERY ") || program.starts_with("#define PORK_HEAP_BOUND ") ||
+      program.contains(kUniqueMarker))
+    queryOptions.counterexample = true;
   bool plain = !queryOptions.counterexample && !isProofProgram(program) && !program.contains(kGoldMarker);
   for (const char* a : kFlags) {
     if (plain && std::string_view(a) == "--json-ui") continue;

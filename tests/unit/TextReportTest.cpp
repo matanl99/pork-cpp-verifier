@@ -1272,7 +1272,7 @@ TEST(TextReport, HeapLineAndFields) {
   v.sizeBound = 16;
   v.heapShown = true;
   v.heapBound = 48;
-  v.heapUpToSize = true;
+  v.heapUpTo = 16;
   std::ostringstream out, err, json;
   pork::TextReport report(out, err);
   report.setSilver(true);

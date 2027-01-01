@@ -1,7 +1,7 @@
 // SLV-258, SLV-261: the heap line of Silver verdicts with --heap. A function
-// that allocates nothing (STN-270) has 0 without a proof of its own; the
-// model of SLV-259 counts no allocation yet, so any other bound is unknown
-// and names the first allocation.
+// that allocates nothing (STN-270) has 0 without a proof of its own. The
+// model of SLV-259 does not count std::vector yet, so that bound is
+// unknown and names the operation.
 // pork-args: --silver --heap
 // std-trust: builtin
 #include <pork/annotations.hpp>

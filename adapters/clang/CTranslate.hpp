@@ -73,6 +73,9 @@ struct TranslateOptions {
   // define (USR -> the exception type's qualified name), from a receipt or
   // from a first translation of the unit that defines them.
   const std::map<std::string, std::string>* externalExits = nullptr;
+  // SLV-259 (--heap): the requests and releases with ghost counters, and
+  // CFunction::heapEntry. Without it the C is unchanged.
+  bool heap = false;
 };
 
 // nonNullParams: pekarparametrar (index) som funktionen kräver inte är null

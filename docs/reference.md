@@ -169,10 +169,15 @@ Each function is checked by its own bound (SLV-256, SLV-257).
 `--heap` (with `--silver`) puts under each Silver, Gold or Diamond verdict
 a line about the heap one call uses, in bytes requested from the
 allocator (SLV-258 to SLV-261). A function that allocates nothing (as
-`--allocation` would say) gets `heap <= 0 bytes (requested)`. Counting
-`new`, std::vector and std::string is planned. Until then any other
-function gets `heap unknown (...)`, naming its first allocation. The line
-is information, not a condition of the level.
+`--allocation` would say) gets `heap <= 0 bytes (requested)`. A function
+whose allocations are `new`, `new[]` and `std::make_unique` gets a bound
+from separate proofs that count them (`heap <= 24 bytes (requested)`,
+with `assuming libstdc++ allocation sizes`); releases are counted only
+at the `delete` of a local owner so far, so a bound can be larger than
+needed, never smaller. Anything else (std::vector and std::string, which
+are planned, a throw, a trusted call) gives `heap unknown (...)` with the
+reason. The line is information, not a condition of the level, and the
+extra proofs never change a verdict.
 
 Diagnostics and broken requirements go to stderr.
 

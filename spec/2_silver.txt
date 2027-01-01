@@ -5465,9 +5465,10 @@ it, the analysis stops with exit code 2 and a message. Without --heap
 nothing in this section applies and every verdict and output is
 unchanged. The first version approximates: it counts the bytes requested
 from the allocator, not the allocator's own use, and it covers only the
-allocations SLV-259 lists. The model of SLV-259 and the search of SLV-260
-are planned: until they are built, a bound is 0 by SLV-258's last
-paragraph, or unknown with the first allocation (`heap unknown
+allocations SLV-259 lists. The model of SLV-259 counts new, new[] and
+std::make_unique so far, and releases only at the delete of a local
+owner (SLV-242), so a bound can be larger than the least one, never
+smaller. std::vector and std::string are not counted yet (`heap unknown
 (std::vector::push_back at a.cpp:9 (in grow) is not counted yet)`).
 
 SLV-258  The heap use of a call
@@ -5576,7 +5577,10 @@ queries. The verdict comes from F's normal Silver proof and does not
 change with them. A heap query is F's translation with SLV-259's
 counters and one property, `peak <= b` at each return of F. F's other
 checks are not asserted again in it: the normal proof showed them, and
-it is under the same preconditions. A counterexample to a query only
+it is under the same preconditions. Its loops are unrolled, since an
+induction step (SLV-125) would leave the counters of the rounds out: a
+loop that needs more rounds than --unwind makes the bound unknown (`the
+heap query failed: ...`). A counterexample to a query only
 says how far the peak reached. It is no finding of the program. No
 answer, an error or a counterexample of a query does not affect the
 verdict; it only decides the next b or ends the search.

@@ -1307,6 +1307,13 @@ bool prepareRunInputs(RunInputs& inputs, const std::string& fatal) {
       return false;
     }
     inputs.stack.heap = true;
+    // SLV-259: a line of another form in the data stops the analysis.
+    auto summary = pork::parseHeapSummary(pork::builtinHeapSummaryText());
+    if (!summary) {
+      llvm::errs() << fatal << "summaries/heap.txt: " << summary.error() << '\n';
+      return false;
+    }
+    inputs.stack.heapSummary = std::move(*summary);
   }
 
   if (!noStdTrust) inputs.trust = pork::builtinStdTrust();
@@ -1942,7 +1949,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
   pork::ReceiptOut* receiptPtr = inputs.receiptOutData ? &*inputs.receiptOutData : nullptr;
   pork::ClangFactsSource source(parser->getCompilations(), parser->getSourcePathList(),
                                 PORK_CLANG_RESOURCE_DIR, trust,
-                                silverOpt && !mode.standalone ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty(), goldOpt, silverAccumulatorInduction, silverLoopGenerator.getValue(), silverSliceInduction, silverFindBound, silverSmallWitness, silverPrepass == "interval" || silverPrepass == "quick", mode.racing && retryGrowth != vectorGrowth ? retryGrowth.getValue() : 0, nullptr, silverProver == "esbmc", nullptr, &inputs.receiptExits})
+                                silverOpt && !mode.standalone ? std::optional(pork::TranslateOptions{vectorBound, vectorGrowth, silverStrict, silverCounterexample, unwind, maxArrayUnwind, silverProver != "esbmc", nullptr, !receiptOut.empty(), goldOpt, silverAccumulatorInduction, silverLoopGenerator.getValue(), silverSliceInduction, silverFindBound, silverSmallWitness, silverPrepass == "interval" || silverPrepass == "quick", mode.racing && retryGrowth != vectorGrowth ? retryGrowth.getValue() : 0, nullptr, silverProver == "esbmc", nullptr, &inputs.receiptExits, heapOpt.getValue()})
                                           : std::nullopt,
                                 std::move(inputs.loans), analysisJobs());
   source.stoneStrict = stoneStrict;

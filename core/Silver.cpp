@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <atomic>
 #include <deque>
 #include <map>
@@ -2600,6 +2601,237 @@ void flowOracle(const FactsMap& facts, std::map<std::string, Verdict>& verdicts,
     v->flowOracle.push_back(missing == 0 ? "ok (" + std::to_string(c.first) + " parts)"
                                          : "partly checked (" + std::to_string(c.first) + " of " +
                                                std::to_string(c.first + missing) + " parts)");
+  }
+}
+
+}  // namespace pork
+
+namespace pork {
+
+namespace {
+
+// SLV-259: why the heap of a call of `root` cannot be counted, from the
+// STN-270 events of root and of everything it calls, or "" when every
+// request is one the translation counts (new and std::make_unique, each
+// checked again by CFunction::heapUncounted). `parts` gets the functions
+// whose bodies the query runs, `assumed` the PORK_NO_ALLOC beliefs.
+std::string heapGate(const FactsMap& facts, const std::map<std::string, Verdict>& verdicts, const FunctionFacts& root,
+                     std::vector<const FunctionFacts*>& parts, std::set<std::string>& assumed) {
+  std::set<std::string> walked;
+  auto nothing = [&](const std::string& usr) {
+    auto v = verdicts.find(usr);
+    if (v == verdicts.end() || !v->second.allocationAnswered || v->second.allocation) return false;
+    assumed.insert(v->second.allocationAssumed.begin(), v->second.allocationAssumed.end());
+    return true;
+  };
+  auto site = [](const AllocEvent& e, const FunctionFacts& in) {
+    return allocationText(AllocSite{e.what, e.file, e.line, e.implicit, "", in.name});
+  };
+  std::string why;
+  std::function<void(const FunctionFacts&)> walk = [&](const FunctionFacts& g) {
+    if (!why.empty() || !walked.insert(g.usr).second) return;
+    if (g.trusted) {
+      why = "the trusted function '" + g.name + "' is not modelled";
+      return;
+    }
+    parts.push_back(&g);
+    for (const AllocEvent& e : g.allocEvents) {
+      if (!why.empty()) return;
+      switch (e.kind) {
+        case AllocEvent::Kind::own:
+          if (e.what.starts_with("new ") || e.what == "std::make_unique") break;
+          why = site(e, g) + (e.what.starts_with("std::vector") || e.what.contains("basic_string")
+                                  ? " is not counted yet"
+                                  : " is not modelled");
+          break;
+        case AllocEvent::Kind::assumed: assumed.insert("no allocation in " + e.what); break;
+        case AllocEvent::Kind::call: {
+          if (nothing(e.usr)) break;
+          auto it = facts.find(e.usr);
+          if (it == facts.end()) why = site(e, g) + " is not modelled";
+          else if (modular(it->second)) why = "heap of " + it->second.name + " is not in its contract";
+          else walk(it->second);
+          break;
+        }
+        case AllocEvent::Kind::closed:
+          if (!nothing(e.usr)) why = site(e, g) + " (a dispatching call) is not modelled";
+          break;
+      }
+    }
+  };
+  walk(root);
+  return why;
+}
+
+// The digits of a trace input "    <name> = <value>" in `inputs`.
+std::optional<std::int64_t> traceNumber(const std::string& inputs, std::string_view name) {
+  const std::string key = "    " + std::string(name) + " = ";
+  auto at = inputs.find(key);
+  if (at == std::string::npos) return std::nullopt;
+  at += key.size();
+  std::size_t end = at;
+  if (end < inputs.size() && inputs[end] == '-') ++end;
+  while (end < inputs.size() && std::isdigit(static_cast<unsigned char>(inputs[end]))) ++end;
+  std::int64_t value = 0;
+  auto [ptr, ec] = std::from_chars(inputs.data() + at, inputs.data() + end, value);
+  if (ec != std::errc{} || ptr == inputs.data() + at) return std::nullopt;
+  return value;
+}
+
+}  // namespace
+
+void heapBounds(const FactsMap& facts, std::map<std::string, Verdict>& verdicts, const HeapSummary& summary,
+                IProver& prover, unsigned jobs, const std::function<void(std::size_t, std::size_t)>& progress) {
+  struct Search {
+    Verdict* verdict;
+    std::string program;  // without the PORK_HEAP_BOUND line
+    std::set<std::string> assumed;
+    unsigned upTo = 0;
+    std::int64_t b = 0;
+    unsigned counterexamples = 0;
+    bool done = false;
+  };
+  std::vector<Search> searches;
+  for (auto& [usr, v] : verdicts) {
+    if (!v.heapShown || v.heapBound || !v.heapUnknown.empty()) continue;
+    auto f = facts.find(usr);
+    if (f == facts.end() || !f->second.c || !*f->second.c || (**f->second.c).heapEntry.empty()) {
+      v.heapUnknown = "the function was not translated with --heap";
+      continue;
+    }
+    std::vector<const FunctionFacts*> walked;
+    std::set<std::string> assumed;
+    if (std::string why = heapGate(facts, verdicts, f->second, walked, assumed); !why.empty()) {
+      v.heapUnknown = why;
+      continue;
+    }
+    // The program as the flow oracle builds it (SLV-125's loops unrolled,
+    // so that no induction step leaves the counters out), with the bodies
+    // of the functions the gate walked and the contracts of the callees
+    // that allocate nothing.
+    const ContractMap none;
+    std::vector<const CFunction*> parts;
+    std::set<const CFunction*> asContract;
+    std::string why;
+    const auto inProgram = closure(facts, none, f->second);
+    // A function that may request, which the proof does not run (a
+    // destructor the translation leaves out), would go uncounted.
+    for (const FunctionFacts* g : walked)
+      if (why.empty() && std::ranges::find(inProgram, g) == inProgram.end())
+        why = "heap of " + g->name + " is not in the proof";
+    for (const FunctionFacts* g : inProgram) {
+      if (!why.empty()) break;
+      if (!g->c || !*g->c) {
+        why = "'" + g->name + "' is not translated";
+        break;
+      }
+      const CFunction& c = **g->c;
+      const bool body = std::ranges::find(walked, g) != walked.end();
+      if (!body) {
+        if (!modular(*g)) {
+          // A callee whose answer is nothing has no request, but its body
+          // is in the program; it was translated with --heap too.
+          if (!c.heapUncounted.empty()) why = c.heapUncounted;
+        } else {
+          asContract.insert(&c);
+        }
+      } else if (!c.heapUncounted.empty()) {
+        why = c.heapUncounted;
+      }
+      if (!c.inherits.empty()) why = "the heap query of an inherited precondition is not built yet";
+      for (const auto& [callee, unused] : g->callees)
+        if (callee.starts_with(kDispatchPrefix)) why = "the heap query of a dispatching call is not built yet";
+      if (!why.empty()) break;
+      parts.push_back(&c);
+      if (charUnsigned(c) != charUnsigned(*parts.front())) {
+        why = charMix("'" + f->second.name + "'", *parts.front(), "'" + g->name + "'");
+        break;
+      }
+    }
+    if (!why.empty()) {
+      v.heapUnknown = why;
+      continue;
+    }
+    std::string program;
+    if (auto cookie = summary.constants.find("cookie"); cookie != summary.constants.end())
+      program += "#define PORK_HEAP_COOKIE " + std::to_string(cookie->second) + "ull\n";
+    program += "#define PORK_UNROLL 1\n";
+    std::set<std::string> declared;
+    for (const CFunction* c : parts)
+      for (const auto& [key, text] : c->decls)
+        if (declared.insert(key).second) program += text;
+    std::set<std::string> defined;
+    for (const CFunction* c : parts) defined.insert(c->name);
+    for (const CFunction* c : parts)
+      for (const auto& [name, contract] : c->externals)
+        if (!contract.empty() && !defined.contains(name) && declared.insert("#define " + name).second)
+          program += "#define " + name + " " + contract + "\n";
+    for (const CFunction* c : parts)
+      for (const auto& [name, decl] : c->bodiless)
+        if (!defined.contains(name) && declared.insert("bodiless " + name).second) program += decl;
+    for (const CFunction* c : parts) program += c->prototype;
+    for (const CFunction* c : parts) program += asContract.contains(c) ? c->contract : c->definition;
+    program += parts.front()->heapEntry;
+    unsigned upTo = 0;
+    for (const CFunction* c : parts) upTo = std::max(upTo, c->sizeBound);
+    searches.push_back({&v, std::move(program), std::move(assumed), upTo});
+  }
+
+  // SLV-260: at most eight queries per function, one round at a time.
+  constexpr std::int64_t kLimit = std::int64_t{1} << 62;
+  for (unsigned round = 0; round < 8; ++round) {
+    std::vector<std::string> programs;
+    std::vector<Search*> asked;
+    for (Search& s : searches)
+      if (!s.done) {
+        programs.push_back("#define PORK_HEAP_BOUND " + std::to_string(s.b) + "ll\n" + s.program);
+        asked.push_back(&s);
+      }
+    if (programs.empty()) break;
+    auto results = proveAll(programs, prover, jobs, {}, {}, progress);
+    for (std::size_t i = 0; i < asked.size(); ++i) {
+      Search& s = *asked[i];
+      Verdict& v = *s.verdict;
+      const ProofResult& r = results[i];
+      if (!r) {
+        s.done = true;
+        v.heapUnknown = r.error().timedOut || r.error().outOfMemoryAt != 0 || r.error().gaveUpAt != 0
+                            ? "no answer to the heap query"
+                            : "the heap query failed: " + r.error().message;
+        continue;
+      }
+      if (r->empty()) {
+        s.done = true;
+        v.heapBound = static_cast<std::uint64_t>(s.b);
+        v.heapUpTo = s.upTo;
+        v.assumptions.insert(Assumption("libstdc++ allocation sizes"));
+        for (const std::string& a : s.assumed) v.assumptions.insert(Assumption(a));
+        continue;
+      }
+      auto bound = std::ranges::find_if(*r, [](const ProofFailure& f) { return f.description == kHeapMarker; });
+      if (bound == r->end()) {
+        // The normal proof showed the other checks; one that fails here
+        // is outside what the heap query can answer (an unrolled loop).
+        s.done = true;
+        v.heapUnknown = "the heap query failed: " + r->front().description;
+        continue;
+      }
+      if (traceNumber(bound->modelInputs, kHeapOverflowInput).value_or(0) != 0) {
+        s.done = true;
+        v.heapUnknown = "heap arithmetic overflows";
+        continue;
+      }
+      ++s.counterexamples;
+      auto peak = traceNumber(bound->modelInputs, kHeapPeakInput);
+      std::int64_t next = s.b == 0 ? 1 : 2 * s.b;
+      if (s.counterexamples <= 3 && peak && *peak > s.b) next = *peak;
+      if (s.b >= kLimit || next >= kLimit || round == 7) {
+        s.done = true;
+        v.heapUnknown = "no heap bound found within 8 proofs";
+        continue;
+      }
+      s.b = next;
+    }
   }
 }
 

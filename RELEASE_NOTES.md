@@ -11,9 +11,12 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   With `--heap --silver`, each verdict of Silver or above gets
   `heap <= 0 bytes (requested)` when the function allocates nothing, and
   otherwise `heap unknown (...)`, naming the first allocation.
-  `--verdicts-out` gets `heap_bound` and `heap_unknown`. A bound for
-  functions that do allocate, from a model of `new`, std::vector and
-  std::string, comes next.
+  `--verdicts-out` gets `heap_bound` and `heap_unknown`. Functions whose
+  allocations are `new`, `new[]` and `std::make_unique` get a bound
+  from separate heap queries (SLV-259, SLV-260): `heap <= 24 bytes
+  (requested)`, assuming libstdc++ allocation sizes. Only the delete of
+  a local owner counts as a release so far. std::vector and std::string
+  come next.
 - **Does a function allocate?** (STN-270 to STN-272). With `--allocation`,
   every verdict of Stone or above gets the line `allocates: nothing` or
   names the first allocation, followed into callees
