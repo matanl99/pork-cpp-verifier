@@ -6,5 +6,5 @@ void operator delete(void* storage) noexcept;
 
 // rules: STN-270
 // expect: stone: assuming operator delete; requires exclusive ownership of the first argument
-// expect-allocates: operator delete(void *, __size_t) (trusted) at
+// expect-allocates: operator delete(void *, __size_t) (may be the program's own) at
 void drop_one(int* cell) noexcept { delete cell; }

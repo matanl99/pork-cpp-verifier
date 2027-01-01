@@ -104,7 +104,9 @@ class Collector : public DynamicRecursiveASTVisitor {
   bool VisitCXXDeleteExpr(CXXDeleteExpr* e) override {
     destroy(e->getDestroyedType(), e->getBeginLoc());
     // A program's own operator delete (STN-185) is followed.
-    if (const FunctionDecl* op = e->getOperatorDelete(); op != nullptr && !library::systemDeclaration(*op))
+    // So is a global one from <new> when the unit declares its own (call()).
+    if (const FunctionDecl* op = e->getOperatorDelete();
+        op != nullptr && (!library::systemDeclaration(*op) || libraryDeallocation(*op).has_value()))
       call(*op, e->getBeginLoc(), true, {});
     return true;
   }
@@ -403,15 +405,19 @@ class Collector : public DynamicRecursiveASTVisitor {
   }
 
   // The parameter conditions of a `function` line.
-  bool libraryDeallocation(const FunctionDecl& f) {
+  // A global replaceable operator delete without a definition here: true
+  // when it is the library's, false when the unit declares one of its own;
+  // nullopt for any other function.
+  std::optional<bool> libraryDeallocation(const FunctionDecl& f) {
     const OverloadedOperatorKind op = f.getOverloadedOperator();
     if ((op != OO_Delete && op != OO_Array_Delete) || !f.isReplaceableGlobalAllocationFunction() ||
         f.getDefinition() != nullptr)
-      return false;
+      return std::nullopt;
     // A declaration of the program's own global operator delete, of any
     // form, may be a replacement defined in another unit, which the
     // library's other forms call ([new.delete.single]: the sized one calls
-    // the unsized one): then no form is the library's.
+    // the unsized one): then no form is the library's, also one that
+    // <new> declares, which the library summary would otherwise take.
     if (!ownDeallocation_) {
       ownDeallocation_ = false;
       for (OverloadedOperatorKind k : {OO_Delete, OO_Array_Delete})
@@ -441,7 +447,10 @@ class Collector : public DynamicRecursiveASTVisitor {
     // ([basic.stc.dynamic.general]: no header, so no system location)
     // and a trust file names it. A program's own replacement has a body
     // and is followed (STN-185).
-    if (libraryDeallocation(f)) return;
+    if (auto library = libraryDeallocation(f)) {
+      if (!*library) own(named(f, f.getQualifiedNameAsString(), implicit) + " (may be the program's own)", at, implicit);
+      return;
+    }
     if (unsigned id = f.getBuiltinID()) {
       llvm::StringRef n = ctx_.BuiltinInfo.getName(id);
       if (n.contains("alloc") || n.contains("operator_new")) own(n.str(), at, implicit);
