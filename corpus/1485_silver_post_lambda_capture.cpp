@@ -1,4 +1,7 @@
-// pork-args: --silver
+// pork-args: --silver --silver-timeout=30
+//
+// esbmc needs about 11 s for make_below and make_below_changed, past the
+// default 10 s; cbmc proves them within it.
 //
 // SLV-18: a postcondition's lambda that captures a value parameter. In
 // the postcondition the parameter is its value on entry; the lambda gets
