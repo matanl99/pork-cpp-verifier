@@ -5214,12 +5214,14 @@ reported information, not a condition of the level: an unknown bound keeps
 the verdict. Without --stack-usage nothing in this section applies and
 every verdict and output is unchanged.
 
-SLV-250  Frame sizes from the compiler (--stack-usage)  [test: StackUsage.ReadsClangsForm, StackUsage.LargestSizeAndDynamicDominates, StackUsage.OtherFormsNameTheLine, StackUsage.ReadsUtf8Names]
+SLV-250  Frame sizes from the compiler (--stack-usage)  [test: StackUsage.ReadsClangsForm, StackUsage.ReadsCompilerMadeFunctions, StackUsage.LargestSizeAndDynamicDominates, StackUsage.OtherFormsNameTheLine, StackUsage.ReadsUtf8Names]
 With --stack-usage=DIR, Pork shall read every file ending in .su
 under DIR, recursively, in the form clang's -fstack-usage writes: one line
 per emitted function, `<file>:<line>:<name><TAB><bytes><TAB><qualifier>`,
 without a column, where name is the mangled name (the plain name for a C
-function) and qualifier is `static`, `dynamic` or `dynamic,bounded`.
+function) and qualifier is `static`, `dynamic` or `dynamic,bounded`; a
+function the compiler made itself (`__clang_call_terminate`) has no line
+number, `<file>:<name>`, with no other colon in the place.
 A function's frame shall be the largest bytes over all lines with its
 name, since an inline function or a template instance is emitted in
 several units, possibly with different sizes. When any line for a name has

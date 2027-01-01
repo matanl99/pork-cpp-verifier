@@ -33,6 +33,16 @@ TEST(StackUsage, ReadsUtf8Names) {
   EXPECT_TRUE(addStackUsage(frames, "names.cpp:2:5:int l\xc3\xa4ngd(int)\t16\tstatic\n", "names.su"));
 }
 
+// A function the compiler made has no line (clang 23); with another colon
+// the place is no file and name.
+TEST(StackUsage, ReadsCompilerMadeFunctions) {
+  StackFrames frames;
+  EXPECT_FALSE(addStackUsage(frames, "t.cpp:__clang_call_terminate\t8\tstatic\n", "t.su"));
+  EXPECT_EQ(frames.at("__clang_call_terminate"), (StackFrame{8, true}));
+  EXPECT_TRUE(addStackUsage(frames, "a.cpp:x:_Z1av\t8\tstatic\n", "a.su"));
+  EXPECT_TRUE(addStackUsage(frames, ":_Z1av\t8\tstatic\n", "a.su"));
+}
+
 // An inline function or template instance in several units: the largest
 // size; a line that is not static makes the frame unknown in either order.
 TEST(StackUsage, LargestSizeAndDynamicDominates) {
@@ -68,7 +78,7 @@ TEST(StackUsage, OtherFormsNameTheLine) {
   EXPECT_TRUE(frames.contains("_Z1av"));
   EXPECT_FALSE(frames.contains("_Z1bv"));
 
-  for (const char* bad : {"a.cpp:1:_Z1av 8 static", "a.cpp:1:_Z1av\t8\tstatic\textra", "a.cpp:_Z1av\t8\tstatic",
+  for (const char* bad : {"a.cpp:1:_Z1av 8 static", "a.cpp:1:_Z1av\t8\tstatic\textra", "_Z1av\t8\tstatic",
                           "a.cpp:1:_Z1av\t8\tvolatile", "a.cpp:1:_Z1av\t-8\tstatic",
                           "a.cpp:1:_Z1av\t99999999999999999999999\tstatic", "a.cpp:x:_Z1av\t8\tstatic"}) {
     StackFrames none;

@@ -22,13 +22,26 @@ bool linkName(std::string_view s) {
   });
 }
 
-// `<file>:<line>:<name>\t<bytes>\t<qualifier>`: the reason it is not, or
+// `<file>:<line>:<name>\t<bytes>\t<qualifier>` (or `<file>:<name>`): the reason it is not, or
 // nothing, with the name, size and whether the qualifier is `static`.
 struct Line {
   std::string_view name;
   std::uint64_t bytes = 0;
   bool isStatic = true;
 };
+
+// The size and qualifier of a line whose place gave name.
+std::optional<std::string> sizeAndQualifier(std::string_view name, std::string_view size, std::string_view qualifier,
+                                            Line& out) {
+  if (!digits(size)) return "the size is not a number";
+  std::uint64_t bytes = 0;
+  auto [end, ec] = std::from_chars(size.data(), size.data() + size.size(), bytes);
+  if (ec != std::errc{} || end != size.data() + size.size()) return "the size does not fit in 64 bits";
+  if (qualifier != "static" && qualifier != "dynamic" && qualifier != "dynamic,bounded")
+    return "the qualifier is not static, dynamic or dynamic,bounded";
+  out = Line{name, bytes, qualifier == "static"};
+  return std::nullopt;
+}
 
 std::optional<std::string> parse(std::string_view text, Line& out) {
   std::size_t t1 = text.find('\t');
@@ -40,23 +53,18 @@ std::optional<std::string> parse(std::string_view text, Line& out) {
   std::string_view qualifier = text.substr(t2 + 1);
   std::size_t c2 = place.rfind(':');
   if (c2 == std::string_view::npos || c2 == 0) return "no <file>:<line>:<name>";
-  std::size_t c1 = place.rfind(':', c2 - 1);
-  if (c1 == std::string_view::npos || c1 == 0) return "no <file>:<line>:<name>";
   std::string_view name = place.substr(c2 + 1);
-  std::string_view line = place.substr(c1 + 1, c2 - c1 - 1);
-  if (!linkName(name) || !digits(line)) return "not clang's form (GCC's has a column and a demangled name)";
+  if (!linkName(name)) return "not clang's form (GCC's has a column and a demangled name)";
+  // A function the compiler made (`t.cpp:__clang_call_terminate`) has no
+  // line: `<file>:<name>`, with no other colon.
+  std::size_t c1 = place.rfind(':', c2 - 1);
+  if (c1 == std::string_view::npos) return sizeAndQualifier(name, size, qualifier, out);
+  if (c1 == 0 || !digits(place.substr(c1 + 1, c2 - c1 - 1))) return "no <file>:<line>:<name>";
   // GCC: `<file>:<line>:<column>:<name>`, here line would be the column.
   std::size_t c0 = place.rfind(':', c1 - 1);
   if (c0 != std::string_view::npos && digits(place.substr(c0 + 1, c1 - c0 - 1)))
     return "not clang's form (GCC's has a column and a demangled name)";
-  if (!digits(size)) return "the size is not a number";
-  std::uint64_t bytes = 0;
-  auto [end, ec] = std::from_chars(size.data(), size.data() + size.size(), bytes);
-  if (ec != std::errc{} || end != size.data() + size.size()) return "the size does not fit in 64 bits";
-  if (qualifier != "static" && qualifier != "dynamic" && qualifier != "dynamic,bounded")
-    return "the qualifier is not static, dynamic or dynamic,bounded";
-  out = Line{name, bytes, qualifier == "static"};
-  return std::nullopt;
+  return sizeAndQualifier(name, size, qualifier, out);
 }
 
 }  // namespace
