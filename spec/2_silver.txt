@@ -5241,7 +5241,7 @@ optimisation. Pork does not check that they match the analysed
 configuration, or that DIR holds the files of every unit: a missing frame
 is treated as SLV-251 (b) says, as an assumption, and the verdict shows DIR.
 
-SLV-251  The stack bound of a function  [test: StackUsage.BoundsOfTheSpecExamples, StackUsage.AssumptionsAndUnknowns, StackUsage.SummaryConditions, StackUsage.SummaryCallCycleDepth, StackGraph.CaptureInitializersRunWhereTheLambdaStands, StackGraph.ContractMarkersAreNoCalls, StackGraph.BuiltinsThatAreNoLibraryFunctions]
+SLV-251  The stack bound of a function  [test: StackUsage.BoundsOfTheSpecExamples, StackUsage.AssumptionsAndUnknowns, StackUsage.SummaryConditions, StackUsage.SummaryCallCycleDepth, StackUsage.ThrowsAndTheUnwinder, StackGraph.CaptureInitializersRunWhereTheLambdaStands, StackGraph.ContractMarkersAreNoCalls, StackGraph.BuiltinsThatAreNoLibraryFunctions]
 The bound of F is the stack that a call of F uses from F's entry
 until it returns: F's frame and everything below it, but not the return
 address of the call into F, which belongs to the caller. With R the size of
@@ -5301,7 +5301,36 @@ tool's `<library>+0x<address>`), the assumption
 a bounded number of times, and no depth line gives the bound`); no
 `depth` line is built in.
 A later plain line for the same name drops these conditions.
+A function without a definition that may throw is named by a line
+`throws <name>` (a linker name or a qualified name, as for `stack`); its
+`stack` line counts up to and with its call of the unwinder, and the
+call counts R + bound(G) + U (below).
 (d) An indirect or virtual call, also inside a library body: unknown.
+(e) A throw expression (also `throw;`) counts R + I + U: the runtime that
+throws (__cxa_allocate_exception, __cxa_throw), as an inserted call, and
+the unwinder on top of it. A throw goes on to the landing pads of the
+callers that catch it or run destructors, which are calls of F and its
+callers, counted as such.
+U is the stack the unwinder uses from a throw (_Unwind_RaiseException,
+the personality routines and what they call): the line `unwind <bytes>`
+of the stack summary data, with the assumption `assuming the unwinder
+uses <= <bytes>`. Without that line, a bound that reaches a throw
+expression is unknown (`no bound for the unwinder (a throw at
+<file>:<line>)`), as is one that reaches a `throws` function (`no bound
+for the unwinder (<name> may throw)`). Pork does not compute U: the
+built-in data has no `unwind` line, and a user who has measured it gives it.
+The built-in data names the functions of the C++ runtime that may throw
+(every overload of operator new and operator new[], also the nothrow
+ones, which call a throwing form and catch; __cxa_throw, __cxa_rethrow,
+std::rethrow_exception, the std::__throw_* helpers of libstdc++) with
+`throws` lines. A `stack` line for a function that may throw but has no
+`throws` line is taken to cover the unwinder too.
+A throw the compiler inserts without a throw expression is a throw site
+too: an array new-expression whose size may overflow calls
+__cxa_throw_bad_array_new_length, which the `throws` line of operator
+new[] covers at that site; dynamic_cast to a reference (__cxa_bad_cast)
+and typeid of a polymorphic glvalue (__cxa_bad_typeid) are not Silver
+today, and need a throw site when they become Silver.
 I is the bound for the routines the compiler inserts on its own and that
 are not in the source (a `memcpy` for a large copy, `__stack_chk_fail`):
 the line `inserted <bytes>` of the stack summary data, with the assumption
@@ -5344,7 +5373,7 @@ path cannot be chosen. The reason shall be the first unknown found in a
 depth-first walk of F's calls in source order (file, line, column), the
 first of: an unknown frame, a missing frame of the root, a callee without
 a definition or stack line, an indirect call, an unproved recursive component (SLV-252),
-no `inserted` line. The arithmetic, sums and the products of SLV-252, is in
+no `inserted` line, no `unwind` line. The arithmetic, sums and the products of SLV-252, is in
 unsigned 64 bits; a result that does not fit makes the bound unknown
 (`bound too large`).
 The call graph comes from Clang's AST before optimisation. A .su line
@@ -5403,8 +5432,7 @@ individual assumptions. --assumptions=full and the JSON assumptions shall
 keep every name. These build-specific assumptions stay out of receipts
 (SLV-256).
 The bound covers the call itself, not the caller or the return address of
-the call into F, signal handlers, the unwinder's own use during a throw,
-or a thread's start routine (SLV-257), and not whether the stack is large
+the call into F, signal handlers, or a thread's start routine (SLV-257), and not whether the stack is large
 enough: comparing with a limit is SLV-256.
 
 Examples. All on x86-64 (R = 8, Z = 128) with the summary data line

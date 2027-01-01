@@ -8,3 +8,6 @@ stack _ZNSt6thread6_StateD2Ev 32
 stack _ZSt9terminatev 32
 stack _ZdlPvm 32
 stack _Znwm 32
+# operator new may throw (a built-in `throws` line); the unwinder is not
+# this case's subject, so it counts nothing here.
+unwind 0

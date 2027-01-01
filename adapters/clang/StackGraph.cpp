@@ -58,6 +58,13 @@ class Graph {
 
   // SLV-257: a place in from's body that starts a thread running entry
   // (nullptr: not known).
+  // SLV-251: a throw expression in from's body.
+  void throwSite(StackNode& from, SourceLocation at) {
+    StackCall c;
+    c.throwSite = true;
+    place(at, c.file, c.line, c.column);
+    from.calls.push_back(std::move(c));
+  }
   // SLV-257: the library's part of an async task on the calling thread.
   void asyncCaller(StackNode& from, SourceLocation at) {
     StackCall c;
@@ -313,6 +320,11 @@ class Calls : public DynamicRecursiveASTVisitor {
     if (c != nullptr && threadClass(c->getParent()) && !c->isCopyOrMoveConstructor() && e->getNumArgs() > 0 &&
         !graph_.inSystemHeader(e->getBeginLoc()))
       graph_.thread(node_, threadEntry(e->getArg(0)), e->getBeginLoc());
+    return true;
+  }
+  // SLV-251: a throw (also `throw;`) runs the unwinder from here.
+  bool VisitCXXThrowExpr(CXXThrowExpr* e) override {
+    graph_.throwSite(node_, e->getBeginLoc());
     return true;
   }
   bool VisitCXXNewExpr(CXXNewExpr* e) override {

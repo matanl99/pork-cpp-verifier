@@ -57,7 +57,7 @@ int big(int k) {
 // rules: SLV-257, SLV-256
 // expect-stack: <= 
 // expect-thread: : stack <= 1448 bytes (frames from
-// expect: silver: the thread start routine uses <= 1024, thread stacks of 2048 bytes
+// expect: silver: the thread start routine uses <= 1024, the unwinder uses <= 0, thread stacks of 2048 bytes
 void run() {
   std::thread t([] { (void)leaf(2); });
   t.join();

@@ -4,3 +4,7 @@ inserted 0
 stack tally::bump 48
 stack tally::reset 400
 stack _ZN5tally5resetEv 16
+stack std::runtime_error::runtime_error 48
+stack std::runtime_error::~runtime_error 32
+stack operator new 200
+stack operator delete 16

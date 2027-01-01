@@ -16,8 +16,48 @@
 #   async-caller <bytes>   the library's part of such a std::async on the
 #                          calling thread, and of the get(), wait() and
 #                          destruction of its future (SLV-257)
+#   unwind <bytes>         the stack the unwinder uses from a throw
+#                          (_Unwind_RaiseException and the personality
+#                          routines); without it a bound that reaches a throw
+#                          is unknown
+#   throws <name>          a function without a definition that may throw: its
+#                          stack line counts up to and with its call of the
+#                          unwinder, and the unwinder comes on top
 #
 # Every number here is an assumption that the verdict names. None is given
 # yet: without an `inserted` line every bound is unknown. Supply a file of
 # your own, for your libc and flags, with --stack-summary=FILE; its lines
 # add to these and override them.
+
+# The functions of the C++ runtime (libstdc++ and its ABI) that may
+# throw. A program that calls one gets the unwinder on top of its line.
+# operator new and operator new[] throw std::bad_alloc; the qualified
+# names cover every overload, also the aligned and the nothrow ones (a
+# nothrow form calls the throwing one and catches: the unwinder runs on
+# its stack too).
+throws operator new
+throws operator new[]
+throws __cxa_throw
+throws __cxa_rethrow
+throws __cxa_throw_bad_array_new_length
+throws std::rethrow_exception
+throws std::__throw_bad_alloc
+throws std::__throw_bad_array_new_length
+throws std::__throw_bad_cast
+throws std::__throw_bad_exception
+throws std::__throw_bad_function_call
+throws std::__throw_bad_typeid
+throws std::__throw_domain_error
+throws std::__throw_future_error
+throws std::__throw_invalid_argument
+throws std::__throw_ios_failure
+throws std::__throw_length_error
+throws std::__throw_logic_error
+throws std::__throw_out_of_range
+throws std::__throw_out_of_range_fmt
+throws std::__throw_overflow_error
+throws std::__throw_range_error
+throws std::__throw_regex_error
+throws std::__throw_runtime_error
+throws std::__throw_system_error
+throws std::__throw_underflow_error

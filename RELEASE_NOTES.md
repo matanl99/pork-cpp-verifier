@@ -24,6 +24,17 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
   name matches no called function without a body now gets a warning on
   stderr (before, it was silently unused).
 
+- **A throw counts the unwinder** (SLV-251). The stack bound of a function
+  that reaches a throw expression, or a call of a function the summary data
+  marks `throws <name>` (the built-in data names every `operator new` and
+  `operator new[]`, `__cxa_throw`,
+  `__cxa_rethrow`, `std::rethrow_exception` and libstdc++'s
+  `std::__throw_*` helpers), now adds the unwinder's use from the new
+  summary line `unwind <bytes>`, named in the verdict as `the unwinder uses
+  <= <bytes>`. Pork does not compute that number. Without the line, such a
+  bound is unknown (`no bound for the unwinder (a throw at <file>:<line>)`);
+  before, the unwinder was left out, and the bound could be too small.
+
 - **The result of `s += x` and `s.append(x)` is the string** (SLV-35).
   `(s += "ab").size()` and `(s += 'c')[0]` read the appended string; before,
   the generated C did not compile.

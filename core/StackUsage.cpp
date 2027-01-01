@@ -1,6 +1,7 @@
 #include "StackUsage.hpp"
 
 #include <algorithm>
+#include <filesystem>
 #include <charconv>
 #include <set>
 #include <tuple>
@@ -55,6 +56,13 @@ bool qualifiedName(std::string_view s) {
   for (std::size_t at = rest.find("operator()"); at != std::string::npos; at = rest.find("operator()"))
     rest.erase(at, 10);
   return std::ranges::none_of(rest, [](char c) { return c == '(' || c == ')' || c == '\t'; });
+}
+
+// The name of a `throws` line: every word after the keyword.
+std::string thrower(const std::vector<std::string_view>& words) {
+  std::string name;
+  for (std::size_t w = 1; w < words.size(); ++w) name += (w == 1 ? "" : " ") + std::string(words[w]);
+  return name;
 }
 
 // `<file>:<line>:<name>\t<bytes>\t<qualifier>` (or `<file>:<name>`): the reason it is not, or
@@ -232,11 +240,17 @@ std::optional<StackUsageError> addStackSummary(StackSummary& summary, std::strin
       summary.async = bytes;
     } else if (words.size() == 2 && words[0] == "async-caller" && size(words[1], bytes)) {
       summary.asyncCaller = bytes;
+    } else if (words.size() == 2 && words[0] == "unwind" && size(words[1], bytes)) {
+      summary.unwind = bytes;
+    } else if (words.size() >= 2 && words[0] == "throws" &&
+               (words.size() == 2 ? linkName(words[1]) || qualifiedName(words[1]) : qualifiedName(thrower(words)))) {
+      summary.throws.insert(thrower(words));
+      summary.origins.try_emplace(thrower(words), file + ":" + std::to_string(number));
     } else {
       return StackUsageError{file, number,
                              "not `stack <name> <bytes>`, `inserted <bytes>` (either with -nonfatal, -depth; stack "
-                             "also with -nohandler), `depth <routine> <n>` (n >= 1), `thread <bytes>`, `async <bytes>` "
-                             "or `async-caller <bytes>`"};
+                             "also with -nohandler), `depth <routine> <n>` (n >= 1), `thread <bytes>`, `async <bytes>`, "
+                             "`async-caller <bytes>`, `unwind <bytes>` or `throws <name>`"};
     }
   }
   return std::nullopt;
@@ -396,7 +410,7 @@ class Bounds {
 
   // A summary line used for a callee without a body: R + its bytes, with
   // the conditions the line was computed under.
-  Value line(const std::string& name, std::uint64_t size) {
+  Value line(const std::string& name, std::uint64_t size, const StackNode& callee) {
     if (summary_.nohandler.contains(name) && handlerInstalled_)
       return Value{std::nullopt,
                    "the stack of " + name + " is known only without a new handler, and the program uses " +
@@ -414,12 +428,39 @@ class Bounds {
                      {}};
       for (const auto& [routine, n] : summary_.depths) v.assumptions.insert(callCycleAssumption(routine, n));
     }
+    // A function that may throw: its line counts up to the unwinder,
+    // which runs on top of it.
+    if (throws(callee)) {
+      if (!summary_.unwind) return Value{std::nullopt, "no bound for the unwinder (" + callee.name + " may throw)", {}};
+      v.bytes = add(*v.bytes, *summary_.unwind);
+      if (!v.bytes) return Value{std::nullopt, "bound too large", {}};
+      v.assumptions.insert(unwinder());
+    }
     return v;
+  }
+
+  bool throws(const StackNode& callee) const {
+    return summary_.throws.contains(callee.name) ||
+           std::ranges::any_of(callee.linkNames, [&](const std::string& n) { return summary_.throws.contains(n); });
+  }
+  std::string unwinder() const { return "the unwinder uses <= " + std::to_string(*summary_.unwind); }
+
+  // A throw expression: R + I (the inserted runtime, __cxa_throw, up to
+  // and with its call of the unwinder) + U (the unwinder).
+  Value throwAt(const StackCall& c) {
+    const std::string where = std::filesystem::path(c.file).filename().string() + ":" + std::to_string(c.line);
+    if (!summary_.unwind) return Value{std::nullopt, "no bound for the unwinder (a throw at " + where + ")", {}};
+    if (!summary_.inserted) return Value{std::nullopt, "no bound for compiler-inserted calls", {}};
+    auto bytes = add(target_.returnAddress, *summary_.inserted);
+    if (bytes) bytes = add(bytes, *summary_.unwind);
+    if (!bytes) return Value{std::nullopt, "bound too large", {}};
+    return Value{bytes, "", {unwinder()}};
   }
 
   // A call leaving a component: R + the callee's value.
   Value call(const StackCall& c) {
     if (!c.unknown.empty()) return Value{std::nullopt, c.unknown, {}};
+    if (c.throwSite) return throwAt(c);
     if (c.asyncCaller) {
       if (!summary_.asyncCaller) return Value{std::nullopt, "no bound for the library's part of std::async", {}};
       auto bytes = add(*summary_.asyncCaller, target_.returnAddress);
@@ -430,11 +471,11 @@ class Bounds {
     const StackNode& callee = graph_.at(c.usr);
     if (!callee.defined) {
       for (const std::string& name : callee.linkNames)
-        if (auto it = summary_.sizes.find(name); it != summary_.sizes.end()) return line(name, it->second);
+        if (auto it = summary_.sizes.find(name); it != summary_.sizes.end()) return line(name, it->second, callee);
       // A mangled name is more specific and wins; then the qualified name,
       // for every overload (a one-word name may be in either map).
       for (const auto* map : {&summary_.names, &summary_.sizes})
-        if (auto it = map->find(callee.name); it != map->end()) return line(callee.name, it->second);
+        if (auto it = map->find(callee.name); it != map->end()) return line(callee.name, it->second, callee);
       return Value{std::nullopt, callee.name + " has no frame size", {}};
     }
     Value v = values_.at(c.usr);

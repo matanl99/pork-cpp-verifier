@@ -1,0 +1,9 @@
+# The routines the compiler inserts, the unwinder, and the library
+# functions without a body these functions reach, for this case.
+inserted 64
+unwind 2048
+stack std::invalid_argument::invalid_argument 48
+stack std::invalid_argument::~invalid_argument 32
+stack std::__throw_out_of_range_fmt 96
+stack operator new 200
+stack operator delete 16

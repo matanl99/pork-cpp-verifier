@@ -5,6 +5,7 @@
 // the contracts of the tally functions in 1475_stack_summary_names.contracts.c.
 // pork-args: --silver
 #include <pork/annotations.hpp>
+#include <stdexcept>
 
 namespace tally {
 PORK_TRUSTED int bump(int x) noexcept;
@@ -37,4 +38,26 @@ int again() {
 // expect: silver: assuming the contract of tally::drop
 int gone() {
   return tally::drop();
+}
+
+// SLV-251: a throw with no `unwind` line in the data: the unwinder has no
+// bound, so neither has the function.
+// rules: SLV-251
+// expect-stack: unknown (no bound for the unwinder (a throw at 1475_stack_summary_names.cpp:50))
+// expect: silver
+int refuse(int x) {
+  PORK_PRE(x >= 0);
+  if (x < 0) throw std::runtime_error("negative");
+  return x;
+}
+
+// operator new may throw std::bad_alloc (a built-in `throws` line), and
+// the data has a line for it but no `unwind` line: unknown.
+// std-trust: builtin
+#include <memory>
+// rules: SLV-251
+// expect-stack: unknown (no bound for the unwinder (operator new may throw))
+// expect: silver: assuming std::make_unique
+std::unique_ptr<int> mk(int x) {
+  return std::make_unique<int>(x);
 }

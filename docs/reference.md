@@ -207,6 +207,19 @@ file again on the machine and toolchain you ship with. The frames
 are those of the build that wrote them: build with the flags and
 optimisation you ship. GCC's `.su` form is refused.
 
+A throw runs the unwinder on top of the stack at the throw. A function
+that reaches a throw expression, or a call of a function marked `throws
+<name>` in the summary data (the built-in data marks every `operator new`
+and `operator new[]`, also the nothrow forms, which catch a throw inside, `__cxa_throw`,
+`__cxa_rethrow`, `std::rethrow_exception` and libstdc++'s `std::__throw_*`
+helpers), adds the line `unwind <bytes>`: the stack `_Unwind_RaiseException`
+and the personality routines use. The verdict names it (`the unwinder uses
+<= <bytes>`). Without that line such a bound is unknown. Pork and
+`tools/stack_summary.py` do not compute the number: measure it for your
+toolchain and give it in your `--stack-summary` file. A `stack` line you
+give for a function that may throw, without a `throws` line for it, is
+taken to include the unwinder: add `throws <name>` unless it does.
+
 Inlining can make the bound conservative. Pork gets calls from Clang's
 syntax tree. A `.su` file lists frame sizes without saying which calls
 the compiler inlined. If the build emits a separate copy of a function

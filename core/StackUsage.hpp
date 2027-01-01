@@ -65,6 +65,9 @@ struct StackCall {
   // the policy std::launch::async, or of the get(), wait() or destruction
   // of its future: the `async-caller` line of the summary data; usr empty.
   bool asyncCaller = false;
+  // SLV-251: a throw expression: the inserted runtime up to the unwinder,
+  // then the unwinder (`unwind`); usr empty.
+  bool throwSite = false;
   auto operator<=>(const StackCall&) const = default;
 };
 // SLV-257: a place that starts a thread: the entry G (usr of the function
@@ -121,6 +124,12 @@ struct StackSummary {
   std::map<std::string, std::uint64_t, std::less<>> depths{};
   std::set<std::string, std::less<>> depthBound{};
   bool insertedDepth = false;
+  // SLV-251: `unwind <bytes>`, the stack the unwinder uses from a throw
+  // (_Unwind_RaiseException and the personality routines it calls), and
+  // `throws <name>`: a function without a body that may throw, whose
+  // stack line counts up to its call of the unwinder.
+  std::optional<std::uint64_t> unwind{};
+  std::set<std::string, std::less<>> throws{};
 };
 // SLV-251: the assumption a `-nonfatal` line adds to the verdict.
 inline constexpr std::string_view kFatalPathNotTaken = "the fatal-error path is not taken";

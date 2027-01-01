@@ -550,3 +550,61 @@ TEST(StackUsage, AsyncTasksUseTheirOwnLines) {
   EXPECT_TRUE(b.assumptions.contains("the library's part of std::async uses <= 512"));
   EXPECT_FALSE(b.assumptions.contains("the thread start routine uses <= 1024"));
 }
+
+// SLV-251: a throw runs the unwinder on top of the stack at the throw: R + I
+// + U for a throw expression, R + line + U for a function the data marks
+// `throws`; without an `unwind` line both are unknown.
+TEST(StackUsage, ThrowsAndTheUnwinder) {
+  pork::StackGraph g;
+  pork::StackCall raise = to("", 2);
+  raise.throwSite = true;
+  g["thrower"] = body("thrower", "_Z7throwerv", {raise});
+  g["caller"] = body("caller", "_Z6callerv", {to("fmt", 3)});
+  g["plain"] = body("plain", "_Z5plainv", {to("fmt2", 4)});
+  g["fmt"] = pork::StackNode{"std::__throw_out_of_range_fmt", {"_ZSt24__throw_out_of_range_fmtPKcz"}, false, {}};
+  g["fmt2"] = pork::StackNode{"other", {"other"}, false, {}};
+  StackFrames frames;
+  ASSERT_FALSE(addStackUsage(frames,
+                             "a.cpp:1:_Z7throwerv\t16\tstatic\na.cpp:1:_Z6callerv\t16\tstatic\n"
+                             "a.cpp:1:_Z5plainv\t16\tstatic\n",
+                             "a.su"));
+  pork::StackSummary summary;
+  ASSERT_FALSE(pork::addStackSummary(summary,
+                                     "inserted 64\nstack std::__throw_out_of_range_fmt 96\nstack other 40\n"
+                                     "throws std::__throw_out_of_range_fmt\n",
+                                     "stack.txt"));
+  auto b = pork::stackBounds(g, frames, {}, summary, {}, {"thrower", "caller", "plain"}, "DIR");
+  EXPECT_FALSE(b.at("thrower").bytes);
+  EXPECT_EQ(b.at("thrower").unknown, "no bound for the unwinder (a throw at a.cpp:2)");
+  EXPECT_FALSE(b.at("caller").bytes);
+  EXPECT_EQ(b.at("caller").unknown, "no bound for the unwinder (std::__throw_out_of_range_fmt may throw)");
+  EXPECT_EQ(b.at("plain").bytes, 16U + 128);  // max(128, 8 + 40)
+
+  ASSERT_FALSE(pork::addStackSummary(summary, "unwind 2048\n", "stack.txt"));
+  EXPECT_EQ(summary.unwind, 2048U);
+  b = pork::stackBounds(g, frames, {}, summary, {}, {"thrower", "caller", "plain"}, "DIR");
+  // 16 + 8 + 64 + 2048.
+  EXPECT_EQ(b.at("thrower").bytes, 2136U);
+  EXPECT_TRUE(b.at("thrower").assumptions.contains("the unwinder uses <= 2048"));
+  EXPECT_EQ(pork::assumptionKind("the unwinder uses <= 2048"), pork::AssumptionKind::trusted);
+  // 16 + 8 + 96 + 2048.
+  EXPECT_EQ(b.at("caller").bytes, 2168U);
+  EXPECT_TRUE(b.at("caller").assumptions.contains("the unwinder uses <= 2048"));
+  EXPECT_EQ(b.at("plain").bytes, 16U + 128);  // max(128, 8 + 40)
+  EXPECT_FALSE(b.at("plain").assumptions.contains("the unwinder uses <= 2048"));
+
+  // By linker name too; a size or a name that is no name is refused.
+  pork::StackSummary linked;
+  ASSERT_FALSE(pork::addStackSummary(linked, "inserted 0\nunwind 200\nstack other 40\nthrows other\n", "stack.txt"));
+  EXPECT_EQ(pork::stackBounds(g, frames, {}, linked, {}, {"plain"}, "DIR").at("plain").bytes, 16U + 8 + 40 + 200);
+  EXPECT_TRUE(pork::addStackSummary(linked, "unwind\n", "stack.txt"));
+  EXPECT_TRUE(pork::addStackSummary(linked, "unwind -1\n", "stack.txt"));
+  EXPECT_TRUE(pork::addStackSummary(linked, "unwind 8 9\n", "stack.txt"));
+  EXPECT_TRUE(pork::addStackSummary(linked, "throws\n", "stack.txt"));
+  EXPECT_TRUE(pork::addStackSummary(linked, "throws f(int)\n", "stack.txt"));
+  EXPECT_FALSE(pork::addStackSummary(linked, "throws operator new\n", "stack.txt"));
+  // A `throws` line naming nothing called is unused, like a stack line.
+  pork::StackSummary unused;
+  ASSERT_FALSE(pork::addStackSummary(unused, "throws nobody\n", "mine.txt"));
+  EXPECT_EQ(pork::unusedStackSummaryLines(g, unused, "mine.txt").size(), 1U);
+}
