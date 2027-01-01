@@ -158,6 +158,14 @@ yet, so without an `inserted` line every bound is unknown. The frames
 are those of the build that wrote them: build with the flags and
 optimisation you ship. GCC's `.su` form is refused.
 
+Inlining can make the bound conservative. Pork gets calls from Clang's
+syntax tree. A `.su` file lists frame sizes without saying which calls
+the compiler inlined. If the build emits a separate copy of a function
+and also inlines it into a caller, Pork still counts the call on top of
+the caller's frame. For example, two functions with 16 KiB frames may
+reuse the same stack space after inlining or need both frames at once.
+Pork keeps the larger bound, which can exceed `--stack-limit`.
+
 Each place in such a function that starts a thread (a local std::thread
 joined right after, a local std::jthread, `emplace_back` on a vector of
 std::jthread) gets a line `thread at <file>:<line>: stack <= B bytes`

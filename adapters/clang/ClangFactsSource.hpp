@@ -159,8 +159,8 @@ class ClangFactsSource : public IFactsSource {
   bool forDelivery = false;
   bool stoneStrict = false;
   // SLV-250, SLV-251: give every function its linker names
-  // (FunctionFacts::linkNames) and collect the units' calls at the level of
-  // emitted code (merged over units by collect(), see stackGraph()).
+  // (FunctionFacts::linkNames) and collect the units' AST calls before
+  // inlining (merged over units by collect(), see stackGraph()).
   bool linkNames = false;
   // SHD-2, for a delivery: per source file, the linker name of each
   // delivered function -> its usrs.

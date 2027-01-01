@@ -1,0 +1,2 @@
+# Test assumption for compiler-inserted calls, in bytes.
+inserted 64

@@ -5312,8 +5312,13 @@ a definition or stack line, an indirect call, an unproved recursive component (S
 no `inserted` line. The arithmetic, sums and the products of SLV-252, is in
 unsigned 64 bits; a result that does not fit makes the bound unknown
 (`bound too large`).
-An inlined callee is counted both in its caller's frame and as its own
-call: the bound is larger than the use but never smaller.
+The call graph comes from Clang's AST before optimisation. A .su line
+gives a frame size for a function, with no record of which callers still
+call it. If G has a frame, a call from F to G shall count R + bound(G)
+even when the compiler inlined G there and emitted a separate copy of G.
+In that case F's frame can already include G's locals. Equal frame sizes
+are no evidence of inlining. This overestimate can exceed --stack-limit
+(SLV-256) even when the compiled code fits.
 
 SLV-252  Recursion in the bound  [test: StackUsage.MutualRecursionAndOverflow]
 Recursion is grouped by the strongly connected components of the

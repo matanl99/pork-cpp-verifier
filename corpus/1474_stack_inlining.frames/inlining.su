@@ -1,0 +1,3 @@
+1474_stack_inlining.cpp:10:_Z9big_framej	16408	static
+1474_stack_inlining.cpp:19:_Z11small_framej	0	static
+1474_stack_inlining.cpp:26:_Z9calls_bigj	16408	static

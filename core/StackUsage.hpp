@@ -48,8 +48,8 @@ struct FunctionFrame {
 };
 FunctionFrame frameOf(const StackFrames& frames, const std::vector<std::string>& linkNames);
 
-// SLV-251: the calls of every function the analysed units define, at the
-// level of emitted code: also lambdas' call operators, the library's inline
+// SLV-251: calls before inlining in every function the analysed units
+// define, including lambdas' call operators, the library's inline
 // functions and template instances, and the implicit special members the
 // compiler defined. Keyed by usr, merged over units.
 struct StackCall {
