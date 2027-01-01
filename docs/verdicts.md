@@ -91,6 +91,11 @@ none.
   declared exit yet ([reference](reference.md#silver)), so both are empty.
   The declaration adds nothing to `assuming`; a `throw` in the body adds
   `throws E` there (STN-83), as without a declaration.
+- **`allocates`** and **`allocates_assuming`** appear only with
+  `--allocation`, for a verdict of Stone or above (STN-270). `allocates` is
+  `nothing` or the first allocation as the text line gives it.
+  `allocates_assuming` lists the believed `PORK_NO_ALLOC` marks of trusted
+  functions (`no allocation in f`).
 - **`proved_for`** gives the entry condition restricting the proof, or an empty
   string for no value restriction. Check both this field and `size_bound`.
 - **`size_bound`** is N for a Silver or Gold verdict up to N elements and 0 otherwise.

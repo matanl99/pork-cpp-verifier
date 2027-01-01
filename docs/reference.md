@@ -408,6 +408,58 @@ It works on a declaration in a header (it applies to the definition) and on
 a template (it applies to every instance). Use it in CI to keep code from
 falling out of Stone.
 
+### `PORK_NO_ALLOC` and `--allocation`: allocates nothing
+
+```cpp
+PORK_NO_ALLOC int caller(std::vector<int>& v);
+```
+
+With `--allocation`, every verdict of Stone or above gets a line saying
+whether the function, or anything it calls at any depth, may allocate
+(STN-270):
+
+```
+a.cpp:12:6: fill: stone: assuming std::vector
+  allocates: std::vector::push_back at a.cpp:13 (in fill)
+a.cpp:15:5: caller: stone: assuming std::vector
+  allocates: std::vector::push_back at a.cpp:13 (in fill)
+a.cpp:7:5: sum: stone: assuming std::vector
+  allocates: nothing
+```
+
+The line names the first allocation in source order, followed into the
+functions called, and says which function it is in. A call the source does
+not write as a call, such as a copy or a destructor, is marked `implicit`.
+The answer goes by name, not by path: `push_back` after `reserve` still
+counts. These may allocate:
+- `new` (not placement `new`), `operator new` and the C allocators;
+- `throw`, since the exception object is allocated;
+- calling a coroutine;
+- a library function that is not listed as allocating nothing in
+  `summaries/std-alloc.txt`. A listed function that may throw, such as
+  `std::vector::at`, still allocates its exception;
+- a trusted function, a function whose body is not in the run, and a
+  call whose targets are not all known: a dispatching call, unless the
+  class is in an unnamed namespace (then every override is followed), or
+  a function pointer whose targets the unit does not know;
+- a `static` or `thread_local` local whose destructor is not trivial.
+
+Destructors, copy constructors and the bodies of lambdas are followed like
+any other call. Freeing memory (`delete`, `free`) is not allocation.
+
+`PORK_NO_ALLOC` makes the answer a requirement, as `PORK_STONE` makes Stone
+one (STN-272). It is checked with `--allocation` or without it, also on a
+declaration in a header:
+
+```
+a.cpp:15:19: error: 'caller' is marked PORK_NO_ALLOC but allocates: std::vector::push_back at a.cpp:13 (in fill)
+```
+
+A function below Stone with the mark is an error too (`... but is not
+Stone`). On a `PORK_TRUSTED` function the mark is believed. Callers then
+count the call as allocating nothing, and say so: `allocates: nothing
+(assuming no allocation in f)`.
+
 ### `PORK_TRUSTED`: trust without analysis
 
 On a declaration or definition. A definition gets the verdict `trusted`,
@@ -992,7 +1044,10 @@ instance) it gives the full name, the type, the level (`gold`, `silver`,
 `bronze`, `stone`, `trusted` or `not-stone`, with the reason), the verdict's
 assumptions, and the virtual methods the function may call through a
 dispatching call (`dispatch`), except those of a class in an unnamed
-namespace, which no program that links the library can override. The format is described in `core/Receipt.hpp`;
+namespace, which no program that links the library can override. A function
+that allocates nothing, without believing a `PORK_NO_ALLOC` mark, gets
+`allocates nothing`; a program's `--allocation` counts a call of a function
+the receipt names as allocating unless the receipt says so. The format is described in `core/Receipt.hpp`;
 its first line names it (`pork-receipt 2`), and pork refuses a receipt of
 another format with what to do: regenerate it with this pork.
 

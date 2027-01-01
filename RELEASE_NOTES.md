@@ -5,6 +5,21 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ## Unreleased
 
+### Allocation
+
+- **Does a function allocate?** (STN-270 to STN-272). With `--allocation`,
+  every verdict of Stone or above gets the line `allocates: nothing` or
+  names the first allocation, followed into callees
+  (`allocates: std::vector::push_back at a.cpp:13 (in fill)`), and
+  `--verdicts-out` gets `allocates`. `new`, `throw`, coroutine calls,
+  trusted functions, calls with unknown targets, and library functions
+  not listed in `summaries/std-alloc.txt` may allocate. Destructors,
+  copies and lambda bodies are followed. `PORK_NO_ALLOC` on a function
+  makes allocating, or not being Stone, an error with exit status 1. On a
+  trusted function it is believed and named as an assumption. Receipts
+  record `allocates nothing`. How much a function allocates is not
+  reported.
+
 ### Stone and Silver
 
 - **Stone: free functions that read around bad fields** (STN-267, STN-12).

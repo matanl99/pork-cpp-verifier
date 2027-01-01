@@ -134,7 +134,8 @@ These are not covered by any verdict.
   place that starts a std::thread or std::jthread gets the bound of the
   thread's stack, checked against `--thread-stack` (SLV-256, SLV-257).
 - **Resource exhaustion.** Allocation failure and other out-of-memory
-  conditions are not modelled.
+  conditions are not modelled. Whether a function may allocate at all is
+  reported with `--allocation` (STN-270), but not how much it allocates.
 - **I/O, the operating system, time.** These are reachable only through
   trusted functions and contracts, so their behaviour is assumed.
 - **Timing and side channels.**

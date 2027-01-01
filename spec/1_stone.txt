@@ -8292,8 +8292,8 @@ and inline assembly (STN-13, unchanged).
 
 == Allocation ==
 
-Planned (STN-270 to STN-272). Until then no verdict says whether a
-function allocates (docs/coverage.md, "Outside every level").
+How much a function allocates is not part of these rules
+(docs/coverage.md, "Outside every level").
 
 STN-270  Allocates nothing  [test: Allocation.CalleeAnswerCounts, Allocation.FirstInSourceOrderFollowedIntoCallees, Allocation.RecursionThatAllocatesNothing, Allocation.CallWithoutFactsIsNotAnalysed, Allocation.ClosedDispatchFollowsEveryOverride]
 Each function with a verdict of Stone or above shall be told whether it
