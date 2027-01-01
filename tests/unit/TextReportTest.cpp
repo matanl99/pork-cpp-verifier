@@ -1263,3 +1263,51 @@ TEST(TextReport, ProvedExitIsShownBeforeTheAssumptions) {
   EXPECT_EQ(functionLine(v).out,
             "a.cpp:3:5: ns::f: silver (throws std::runtime_error if n < 0): assuming throws std::runtime_error\n");
 }
+
+// SLV-261: the heap line under a verdict of Silver or above, and the JSON
+// fields only with --heap.
+TEST(TextReport, HeapLineAndFields) {
+  auto v = pork::Verdict::stone();
+  v.kind = pork::Verdict::Kind::silver;
+  v.sizeBound = 16;
+  v.heapShown = true;
+  v.heapBound = 48;
+  v.heapUpToSize = true;
+  std::ostringstream out, err, json;
+  pork::TextReport report(out, err);
+  report.setSilver(true);
+  report.setHeap(true);
+  report.setVerdictsOut(&json);
+  report.function(fact(), v);
+  EXPECT_NE(out.str().find("\n  heap <= 48 bytes (requested, up to 16 elements)\n"), std::string::npos) << out.str();
+  EXPECT_NE(json.str().find("\"heap_bound\": 48, \"heap_unknown\": null"), std::string::npos) << json.str();
+
+  v.heapBound.reset();
+  v.heapUnknown = "std::map::insert at a.cpp:7 (in add) is not counted yet";
+  std::ostringstream out2, err2, json2;
+  pork::TextReport unknown(out2, err2);
+  unknown.setSilver(true);
+  unknown.setHeap(true);
+  unknown.setVerdictsOut(&json2);
+  unknown.function(fact(), v);
+  EXPECT_NE(out2.str().find("\n  heap unknown (std::map::insert at a.cpp:7 (in add) is not counted yet)\n"),
+            std::string::npos)
+      << out2.str();
+  EXPECT_NE(json2.str().find("\"heap_bound\": null, \"heap_unknown\": \"std::map::insert"), std::string::npos)
+      << json2.str();
+
+  // Below Silver: no line, both fields null; without --heap no fields.
+  auto stone = pork::Verdict::stone();
+  std::ostringstream out3, err3, json3;
+  pork::TextReport below(out3, err3);
+  below.setHeap(true);
+  below.setVerdictsOut(&json3);
+  below.function(fact(), stone);
+  EXPECT_EQ(out3.str().find("heap"), std::string::npos) << out3.str();
+  EXPECT_NE(json3.str().find("\"heap_bound\": null, \"heap_unknown\": null"), std::string::npos) << json3.str();
+  std::ostringstream out4, err4, json4;
+  pork::TextReport off(out4, err4);
+  off.setVerdictsOut(&json4);
+  off.function(fact(), stone);
+  EXPECT_EQ(json4.str().find("heap_"), std::string::npos) << json4.str();
+}

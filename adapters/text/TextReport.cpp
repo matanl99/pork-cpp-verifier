@@ -206,6 +206,16 @@ std::string stackLine(const Verdict& v) {
   return line;
 }
 
+// SLV-261: the heap line of a verdict of Silver or above with --heap,
+// else "".
+std::string heapLine(const Verdict& v) {
+  if (!v.heapShown) return {};
+  if (!v.heapBound) return "heap unknown (" + v.heapUnknown + ")";
+  std::string line = "heap <= " + std::to_string(*v.heapBound) + " bytes (requested";
+  if (v.heapUpToSize && v.sizeBound != 0) line += ", up to " + std::to_string(v.sizeBound) + " elements";
+  return line + ")";
+}
+
 // SLV-257: the threads in JSON, empty unless the stack is shown.
 template <typename Shown>
 std::string threadsJson(const Verdict& v, const Shown& shown) {
@@ -345,7 +355,7 @@ void TextReport::aiVerdict(const FunctionFacts& f, const Verdict& v, bool reache
     last = std::move(shown);
   }
   const bool failedBronze = v.bronze && !v.bronze->empty();
-  if (reached && !failedBronze && !v.sizeBound && v.provedFor.empty() && v.assumptions.empty() && stackLine(v).empty() &&
+  if (reached && !failedBronze && !v.sizeBound && v.provedFor.empty() && v.assumptions.empty() && stackLine(v).empty() && heapLine(v).empty() &&
       f.requirements.empty() && v.unchecked.empty() && v.flow.empty() && v.flowOracle.empty() && !f.loans)
     return;
 
@@ -482,6 +492,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
         stack.replace(at, 3, "; ");
       p.rest += "; " + stack;
     }
+    if (std::string heap = shownPaths(heapLine(v)); !heap.empty()) p.rest += "; " + heap;
     const bool reached = diamond_ ? diamond : gold_ ? gold : silver_ ? v.kind == Verdict::Kind::silver : v.isStone();
     std::string text = leading(look, p.mark);
     if (p.noAnswer) text += std::string(emoji(Mark::timeout)) + ' ';
@@ -506,6 +517,7 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
       }
     }
     if (std::string stack = shownPaths(stackLine(v)); !stack.empty()) out_ << "\n  " << stack;
+    if (std::string heap = shownPaths(heapLine(v)); !heap.empty()) out_ << "\n  " << heap;
     // GLD-8: what the guard of a declared exit admits; no level.
     if (gold_ && v.kind == Verdict::Kind::silver) {
       using E = Verdict::ExitGuard;
@@ -578,6 +590,11 @@ void TextReport::function(const FunctionFacts& f, const Verdict& v) {
                                          (stackShown(v) && !v.stackBound ? jsonString(v.stackUnknown)
                                                                          : std::string("null")) +
                                          ", \"threads\": " + threadsJson(v, [&](const std::string& at) { return shownPaths(" " + at).substr(1); }))
+           << (!heap_ ? std::string()
+                      : ", \"heap_bound\": " + (v.heapShown && v.heapBound ? std::to_string(*v.heapBound) : std::string("null")) +
+                            ", \"heap_unknown\": " +
+                            (v.heapShown && !v.heapBound ? jsonString(shownPaths(" " + v.heapUnknown).substr(1))
+                                                         : std::string("null")))
            << ", \"no_answer\": " << (plain.unanswered ? "true" : "false");
     if (allocation_ && v.allocationAnswered) {
       *json_ << ", \"allocates\": "

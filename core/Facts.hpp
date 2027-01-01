@@ -1032,6 +1032,15 @@ struct Verdict {
   std::string stackUnknown{};
   // SLV-257: the places in the body that start a thread, with their bounds.
   std::vector<ThreadStack> threads{};
+  // SLV-258 to SLV-261 (--heap): the heap bound of a Silver verdict, in
+  // requested bytes, or why it is unknown. heapShown when the line is
+  // there (a verdict of Silver or above).
+  bool heapShown = false;
+  std::optional<std::uint64_t> heapBound{};
+  std::string heapUnknown{};
+  // The bound rests on --vector-bound (a proof up to N elements); a 0 from
+  // STN-270 does not.
+  bool heapUpToSize = false;
   // DIA-8 (--silver-via-equivalent): Silver for every length through the
   // round comparison with this reference (its name), where the function's
   // own proof was bounded: `silver (via PORK_EQUIVALENT(ref))`.

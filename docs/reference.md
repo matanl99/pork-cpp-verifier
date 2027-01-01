@@ -166,6 +166,14 @@ needs more than `--thread-stack=<bytes>` (8M by default), into
 `not silver (stack limit)`, naming every failure; the stack lines stay.
 Each function is checked by its own bound (SLV-256, SLV-257).
 
+`--heap` (with `--silver`) puts under each Silver, Gold or Diamond verdict
+a line about the heap one call uses, in bytes requested from the
+allocator (SLV-258 to SLV-261). A function that allocates nothing (as
+`--allocation` would say) gets `heap <= 0 bytes (requested)`. Counting
+`new`, std::vector and std::string is planned. Until then any other
+function gets `heap unknown (...)`, naming its first allocation. The line
+is information, not a condition of the level.
+
 Diagnostics and broken requirements go to stderr.
 
 **Exit status:** 0 when no requirement is broken, 1 when at least one is

@@ -109,6 +109,9 @@ none.
   `function` (null for the function's own places), `stack_bound` and
   `stack_unknown` as above, for the thread's own stack; empty where the
   stack fields are null (SLV-257).
+- **`heap_bound`** and **`heap_unknown`**, only with `--heap`: the heap
+  bound in requested bytes and null, or null and why there is none, for a
+  Silver verdict and above; both null below Silver (SLV-261).
 - **`no_answer`**: the prover gave no answer (`not silver (no answer)`).
 - **`assuming`**: every assumption in its full form, as the trust files name
   them, each with its kind:

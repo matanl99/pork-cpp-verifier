@@ -305,6 +305,11 @@ llvm::cl::opt<std::string> stackUsageDir(
     llvm::cl::desc("Bound the stack of each Silver function from the frame sizes that clang's -fstack-usage wrote "
                    "in .su files under <dir> (SLV-250 to SLV-253)"),
     llvm::cl::value_desc("dir"), llvm::cl::cat(category));
+llvm::cl::opt<bool> heapOpt(
+    "heap",
+    llvm::cl::desc("Bound the heap bytes each call of a Silver function requests (SLV-258 to SLV-261); needs "
+                   "--silver"),
+    llvm::cl::cat(category));
 llvm::cl::opt<std::string> stackSummaryFile(
     "stack-summary",
     llvm::cl::desc("Stack summary data added to summaries/stack.txt, overriding its lines (SLV-251); needs "
@@ -1296,6 +1301,13 @@ bool prepareRunInputs(RunInputs& inputs, const std::string& fatal) {
     llvm::errs() << fatal << *e << '\n';
     return false;
   }
+  if (heapOpt) {  // SLV-260: the bound is looked for only after a Silver proof
+    if (!silverOpt && !goldOpt && !diamondOpt) {
+      llvm::errs() << fatal << "--heap needs --silver\n";
+      return false;
+    }
+    inputs.stack.heap = true;
+  }
 
   if (!noStdTrust) inputs.trust = pork::builtinStdTrust();
   for (const std::string& file : trustFiles) {
@@ -1982,6 +1994,7 @@ int run(int argc, const char** argv, pork::shield::Run* delivery) {
                                           silverPrepass == "interval" || silverPrepass == "quick"));
   report.setProver(silverProver);
   report.setAllocation(allocationOpt);
+  report.setHeap(heapOpt);
   report.setGold(goldOpt);
   report.setDiamond(diamondOpt);
   {

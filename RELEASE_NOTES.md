@@ -7,6 +7,13 @@ The rule ids (STN-n, BRZ-n, SLV-n) refer to the specification in
 
 ### Allocation
 
+- **A heap line under Silver verdicts** (SLV-258 to SLV-261, first part).
+  With `--heap --silver`, each verdict of Silver or above gets
+  `heap <= 0 bytes (requested)` when the function allocates nothing, and
+  otherwise `heap unknown (...)`, naming the first allocation.
+  `--verdicts-out` gets `heap_bound` and `heap_unknown`. A bound for
+  functions that do allocate, from a model of `new`, std::vector and
+  std::string, comes next.
 - **Does a function allocate?** (STN-270 to STN-272). With `--allocation`,
   every verdict of Stone or above gets the line `allocates: nothing` or
   names the first allocation, followed into callees

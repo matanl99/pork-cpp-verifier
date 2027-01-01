@@ -42,6 +42,8 @@ fel men beskriver det olika:
                                       också inuti en funktionskropp
     // expect-allocates: <substring>     the line `  allocates: ...` under the function on the next line
                                       (--allocation, STN-270); `nothing` is the whole answer
+    // expect-heap: <substring>          the line `  heap ...` under the function on the next line
+                                      (--heap, SLV-261)
     // expect-note: <delsträng>          porks not (en hjälppost, `note: ... [HLP-…]` på stderr) på raden under;
                                       en not som inget expect-note väntar fäller fallet
 
@@ -127,6 +129,7 @@ EXPECT_NOTE = re.compile(r"//\s*expect-note:\s*(.+?)\s*$")
 EXPECT_STACK = re.compile(r"//\s*expect-stack:\s*(.+?)\s*$")
 EXPECT_THREAD = re.compile(r"//\s*expect-thread:\s*(.+?)\s*$")
 EXPECT_ALLOCATES = re.compile(r"//\s*expect-allocates:\s*(.+?)\s*$")
+EXPECT_HEAP = re.compile(r"//\s*expect-heap:\s*(.+?)\s*$")
 # Ett fel som stoppar körningen (STN-173: en trust-rad som typen bryter mot):
 # pork slutar med 2 och skriver `fil:rad:kol: error: ...` för raden under.
 EXPECT_ERROR = re.compile(r"//\s*expect-error:\s*(.+?)\s*$")
@@ -183,6 +186,22 @@ def stack_expectations(files):
         pending = None
         for n, line in enumerate(f.read_text().splitlines(), start=1):
             if m := EXPECT_STACK.search(line):
+                pending = m.group(1)
+                continue
+            if pending is not None and not line.strip().startswith("//"):
+                out[(f.resolve(), n)] = pending
+                pending = None
+    return out
+
+
+def heap_expectations(files):
+    """(file, line) -> substring of `// expect-heap:` (above the function, as
+    expect-stack): the heap line under the verdict there (SLV-261)."""
+    out = {}
+    for f in files:
+        pending = None
+        for n, line in enumerate(f.read_text().splitlines(), start=1):
+            if m := EXPECT_HEAP.search(line):
                 pending = m.group(1)
                 continue
             if pending is not None and not line.strip().startswith("//"):
@@ -262,6 +281,8 @@ def expectations(files, prover="cbmc"):
                 continue
             if EXPECT_ALLOCATES.search(line):
                 continue  # allocation_expectations
+            if EXPECT_HEAP.search(line):
+                continue  # heap_expectations
             if LOANS.search(line):
                 continue  # lånemodellens förväntan, se check_loans.py
             # vanliga förväntningar först, så att den för bevisaren skriver över
@@ -606,6 +627,8 @@ def run_case(pork, case, files, extra, prover):
     seen = set()
     want_stack = stack_expectations([*files, *header_files(case)])
     seen_stack = set()
+    want_heap = heap_expectations([*files, *header_files(case)])
+    seen_heap = set()
     want_threads = {k: list(v) for k, v in thread_expectations([*files, *header_files(case)]).items()}
     last_where = None  # the verdict line above a stack line
     counted = {}  # domord -> antal domrader, mot sammanfattningen
@@ -646,6 +669,15 @@ def run_case(pork, case, files, extra, prover):
         # What the induction did not match after a timeout, under the verdict
         # line: no verdict.
         if line.startswith("  induction: "):
+            continue
+        # SLV-261: the heap bound under a Silver verdict line.
+        if line.startswith("  heap "):
+            want = want_heap.get(last_where)
+            if want is None:
+                errors.append(f"no expect-heap for: {line}")
+            elif want not in line:
+                errors.append(f"expected heap line containing '{want}': {line}")
+            seen_heap.add(last_where)
             continue
         # SLV-253: the stack bound under a Silver verdict line.
         if line.startswith("  stack "):
@@ -730,6 +762,8 @@ def run_case(pork, case, files, extra, prover):
             errors.append(f"no thread line '{w}' at {where[0]}:{where[1]}")
     for where in want_stack.keys() - seen_stack:
         errors.append(f"no stack line at {where[0]}:{where[1]}")
+    for where in want_heap.keys() - seen_heap:
+        errors.append(f"no heap line at {where[0]}:{where[1]}")
     for key in want_alloc.keys() - seen_alloc:
         errors.append(f"no allocates line for expectation at {key[0]}:{key[1]}")
 
