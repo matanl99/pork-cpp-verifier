@@ -5454,3 +5454,88 @@ With --stack-limit=1M and --thread-stack=1K, run is `stone: not silver
 thread stack 1024`; with run's own bound also unknown, the reason starts
 with `no stack bound with --stack-limit 1048576: ...` and the thread's
 failure follows after `; `.
+
+== Scalar unions ==
+
+SLV-254  The active member of a scalar union
+Planned. The translation shall keep, for each object of a scalar union type
+(STN-268), whether a local, a field, an element, a parameter or a result,
+its active member, and in C also which of its bytes are written.
+In C++, with m a member and n the active member:
+(a) a simple store to the whole member m makes m active and m is then
+fully initialised; it needs no check;
+(b) a store to a part of m when n is not m is the finding `store to part of
+union member 'm' while 'n' is active`: in C++ such a store would begin m's
+lifetime with its other parts indeterminate ([class.union]p6), so in this
+step a member becomes active only by initialisation or a whole store, and
+the active member is always fully initialised;
+(c) a read of m or of a part of m when n is not m is the finding `read of
+union member 'm' while 'n' is active`, also when m and n have the same
+type;
+(d) a read-modify-write is checked as the read (c) before anything is
+stored, so `u.d += 1.0` while i is active is the finding of (c);
+(e) binding a reference or a loan to m or a part shall need m to be active,
+checked as (c) although no value is read: the callee or the later code
+then reads and writes that part of the active member, and the loan keeps
+the active member from changing (STN-268).
+A copy or assignment of the whole union, a by-value argument and a result
+carry the active member and its value; the other members' bytes are not
+part of the value.
+For an input (a parameter, or an object reached from one), the active
+member is any member, fully initialised with any value of its type under
+SLV-22. A contract names it with `PORK_ACTIVE(u.m)`: true when m is the
+active member of u. It inspects only the active member, reads no value and
+has no check; it may stand in PORK_PRE, PORK_POST, a type invariant
+(SLV-19) and a loop invariant. So
+`PORK_INVARIANT(tag_ == Tag::i ? PORK_ACTIVE(u_.i) : PORK_ACTIVE(u_.d))`
+lets a method that reads u_.i under `tag_ == Tag::i` be proved. Stone
+accepts PORK_ACTIVE only on a member of a scalar union.
+In C (c11, c23), the written bytes follow C11 6.2.6.1p6-7:
+(f) initialisation and a simple store to the whole member m write exactly
+the bytes of m's value: the bytes of m's padding, and the bytes of the
+union beyond m, are not written (they take unspecified values);
+(g) a store to a part of the active member m writes that part's bytes and
+keeps the other written bytes; a store to a part p of a member m that is
+not active makes m active, and only p's bytes are written;
+(h) a read of a member or of a part of one, active or not, shall find
+every byte it reads written: `read of union member 'm' reads bytes the
+active member 'n' does not write`;
+(i) the bytes shall be a value of the read type where not all bit patterns
+are: a _Bool reads 0 or 1 (`union member read gives an invalid _Bool`),
+as SLV-11 checks a conversion. Integer and enum types (an enum in C has
+its compatible integer type) take every pattern;
+(j) a float or double read from bytes written as another member may be any
+value of its type, also a NaN or an infinity: unlike an input (SLV-22) it
+is not assumed finite. Arithmetic on it then follows SLV-10 and the other
+float rules as for any value;
+(k) a read-modify-write is (h) and (i), then the store: (f) when it
+stores the whole member (`u.w += 1`), (g) when it stores a part
+(`u.b[0] += 1`);
+(l) a copy or assignment of the whole union, a by-value argument and a
+result carry the active member together with which of its bytes are
+written, unchanged: the copy is exactly as written as the source;
+(m) an external input (a parameter of the function proved, or an object
+reached from one) starts with an active member all of whose bytes are
+written, as in C++, since Stone code initialises every union it creates;
+an input written only in part is the caller's state, which the caller's
+own proof checks at the call (l). PORK_ACTIVE is the same as in C++.
+Gold and Diamond are outside this step: a function whose compared outputs
+include a union is declined as DIA-4 says today.
+
+Examples. For the C++ class `Num { Tag tag_; union U { int i; double d; }
+u_; }` with the invariant above, of_int, of_dbl, is_int and `int as_int()
+const { return tag_ == Tag::i ? u_.i : 0; }` are Silver; without the
+invariant as_int has the finding at u_.i for an input where d is active.
+In C++ `float pun(std::uint32_t b) { union { std::uint32_t u; float f; }
+x{}; x.u = b; return x.f; }` has the finding `read of union member 'f'
+while 'u' is active` (std::bit_cast is the defined form).
+In C11, `float pun(uint32_t b) { union { uint32_t u; float f; } x = { .u =
+b }; return x.f; }` is Silver: f's four bytes are u's, and the result may be
+a NaN; `return x.f + 1.0f;` has the NaN finding of SLV-10 for such b.
+`union U { unsigned char b[2]; uint32_t w; } x = { .b = { 1, 2 } }; return
+x.w;` has the finding about bytes the active member does not write (b
+writes two of w's four bytes). After `x.w = 7; x.b[0] = 1;` the store to a
+part of b, which is not active, makes b active with only its first byte
+written, so a read of x.w has the same finding, and so does a read of y.w
+after `union U y = x;` (the copy carries b active with one byte written,
+(l)); after `x.w = 7; x.w += 1;` the read of x.w is Silver.

@@ -64,7 +64,7 @@ Legend:
 | Mutable globals, `static` and `thread_local` locals | Ruled out (constants allowed) | — | — | | STN-14, STN-22 |
 | Side effects inside expressions, unsequenced writes | Ruled out | — | — | | STN-20, STN-21 |
 | Code that runs implicitly: destructors, copies, user code inside std | Accounted for (each runs code that must be Stone) | — | User destructors and copy/move functions give `not silver` | | STN-67, STN-68, STN-72, STN-82, SLV-40 |
-| Type punning: unions, `reinterpret_cast`, `const_cast` | Ruled out | — | — | `std::variant` is a trusted type. | STN-2, STN-19 |
+| Type punning: unions, `reinterpret_cast`, `const_cast` | Ruled out | — | — | `std::variant` is a trusted type. Planned: a scalar union (scalar members only) is a value type; Stone allows writes and reads, and Silver checks that a read is of the active member (C++), or in C that it reads only written bytes and a valid value of its type (a _Bool 0 or 1), with `PORK_ACTIVE(u.m)` in contracts. | STN-2, STN-19, STN-268, SLV-254 |
 | Virtual dispatch | Allowed when every known implementation is Stone | — | Only through an interface contract, with Liskov checks | Implementations outside the analysed sources are reported as the assumption `dispatch I::f`. | STN-50–56, SLV-34, SLV-37, SLV-38 |
 
 ## Data flow
