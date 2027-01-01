@@ -435,6 +435,84 @@ table:
     ret
     end after_falls
 
+    # Exception landing pads (.gcc_except_table, reached by the unwinder):
+    # the pad runs at the offset of the call that threw.
+    fn lp_deep
+    .cfi_lsda 0x1b, .Llsda_deep
+    push %rbx
+.Lcs_deep:
+    call leaf@PLT
+.Lcs_deep_end:
+    pop %rbx
+    ret
+.Lpad_deep:
+    call framed@PLT
+    pop %rbx
+    ret
+    end lp_deep
+
+    # The call cannot return normally; what it calls may still throw.
+    fn lp_noret
+    .cfi_lsda 0x1b, .Llsda_noret
+    push %rbx
+.Lcs_noret:
+    call spin@PLT
+.Lcs_noret_end:
+.Lpad_noret:
+    call framed@PLT
+    pop %rbx
+    ret
+    end lp_noret
+
+    # The only way back is the catch handler: a call of it returns.
+    fn catches
+    .cfi_lsda 0x1b, .Llsda_catches
+    push %rbx
+.Lcs_catches:
+    call spin@PLT
+.Lcs_catches_end:
+.Lpad_catches:
+    pop %rbx
+    ret
+    end catches
+
+    fn after_catch
+    call catches@PLT
+    sub $256, %rsp
+    add $256, %rsp
+    ret
+    end after_catch
+
+    .section .gcc_except_table,"a",@progbits
+.Llsda_deep:
+    .byte 0xff, 0xff, 0x01
+    .uleb128 .Lcs_deep_tab_end - .Lcs_deep_tab
+.Lcs_deep_tab:
+    .uleb128 .Lcs_deep - lp_deep
+    .uleb128 .Lcs_deep_end - .Lcs_deep
+    .uleb128 .Lpad_deep - lp_deep
+    .uleb128 0
+.Lcs_deep_tab_end:
+.Llsda_noret:
+    .byte 0xff, 0xff, 0x01
+    .uleb128 .Lcs_noret_tab_end - .Lcs_noret_tab
+.Lcs_noret_tab:
+    .uleb128 .Lcs_noret - lp_noret
+    .uleb128 .Lcs_noret_end - .Lcs_noret
+    .uleb128 .Lpad_noret - lp_noret
+    .uleb128 0
+.Lcs_noret_tab_end:
+.Llsda_catches:
+    .byte 0xff, 0xff, 0x01
+    .uleb128 .Lcs_catches_tab_end - .Lcs_catches_tab
+.Lcs_catches_tab:
+    .uleb128 .Lcs_catches - catches
+    .uleb128 .Lcs_catches_end - .Lcs_catches
+    .uleb128 .Lpad_catches - catches
+    .uleb128 0
+.Lcs_catches_tab_end:
+    .text
+
     # ret to a pushed address is an indirect jump.
     fn push_ret
     lea leaf(%rip), %rax
@@ -524,6 +602,9 @@ EXPECT = {
     "one_path": 64 + 128,
     "uneven": None,
     "push_ret": None,
+    "lp_deep": 8 + 8 + (8 + 32 + 8 + 128),
+    "lp_noret": 8 + 8 + (8 + 32 + 8 + 128),
+    "after_catch": 256 + 128,
     "noret_call": 8 + 8 + 128,
     "falls_off": None,
 }

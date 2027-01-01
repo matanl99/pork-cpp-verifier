@@ -15,10 +15,15 @@ follows f's control flow from its entry (0) and applies each push, pop
 and constant change of %rsp, and %rsp restored from %rbp at the offset
 the function's own `mov %rsp,%rbp` gave %rbp. Paths that meet with
 different offsets make the bound unknown; so does a ret with stack still
-taken (a return to a pushed address). Code no path reaches counts
-nothing. A call of a function that cannot return (no path from its entry
-reaches a ret, or a jump out to one that can) does not continue past the
-call. A cycle of jumps, each taken with %rsp at its function's entry
+taken (a return to a pushed address). The paths start at the entry and
+at every landing pad (the function's exception table, .gcc_except_table)
+of a call the walk reaches: the unwinder enters the pad, when what the
+call calls throws, with %rsp and the callee-saved registers as at that
+call; this holds also for a call that cannot return. Code no path
+reaches counts nothing. A call of a function that cannot return (no path from its entry
+or its landing pads reaches a ret, or a jump out to one that can) does
+not continue past the call. An exception table this reader cannot decode
+makes the function unknown. A cycle of jumps, each taken with %rsp at its function's entry
 value (a helper that pops its frame and jumps back), is a loop, not
 recursion. Calls are followed through the
 libraries read: direct calls, the PLT and the GOT. A function without a
@@ -58,6 +63,7 @@ file again for another libc or libstdc++.
 import argparse
 import bisect
 import re
+import struct
 import subprocess
 import sys
 
@@ -112,6 +118,7 @@ LAST_ONLY = ("cmov", "set", "inc", "dec", "neg", "not", "bsf", "bsr", "tzcnt", "
 # A register known to be zero (a null function pointer).
 NULL = ("null", None, 0)
 ARGUMENT_REGISTERS = ("%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9")
+CALLEE_SAVED = ("%rbx", "%rbp", "%r12", "%r13", "%r14", "%r15")
 CALLER_SAVED = ("%rax", "%rcx", "%rdx", "%rsi", "%rdi", "%r8", "%r9", "%r10", "%r11")
 # Instructions that write no general register.
 NO_REGISTER_WRITE = ("cmp", "cmpb", "cmpw", "cmpl", "cmpq", "test", "testb", "testw", "testl", "testq",
@@ -142,6 +149,169 @@ def signed(value):
 
 class Unknown(Exception):
     pass
+
+
+def uleb(data, i):
+    value = shift = 0
+    while True:
+        b = data[i]
+        i += 1
+        value |= (b & 0x7f) << shift
+        shift += 7
+        if b < 0x80:
+            return value, i
+
+
+def sleb(data, i):
+    value = shift = 0
+    while True:
+        b = data[i]
+        i += 1
+        value |= (b & 0x7f) << shift
+        shift += 7
+        if b < 0x80:
+            return (value - (1 << shift) if b & 0x40 else value), i
+
+
+def encoded(data, i, enc, here):
+    """A DWARF exception-handling pointer at data[i] (address here), as
+    (value, next i); absolute or pc-relative only."""
+    if enc == 0xff:
+        return None, i
+    form, app = enc & 0x0f, enc & 0x70
+    if enc & 0x80 or app not in (0x00, 0x10):
+        raise ValueError(f"pointer encoding {enc:#x}")
+    if form == 0x00 or form == 0x04:
+        value, i = struct.unpack_from("<Q", data, i)[0], i + 8
+    elif form == 0x0c:
+        value, i = struct.unpack_from("<q", data, i)[0], i + 8
+    elif form == 0x03:
+        value, i = struct.unpack_from("<I", data, i)[0], i + 4
+    elif form == 0x0b:
+        value, i = struct.unpack_from("<i", data, i)[0], i + 4
+    elif form == 0x02:
+        value, i = struct.unpack_from("<H", data, i)[0], i + 2
+    elif form == 0x0a:
+        value, i = struct.unpack_from("<h", data, i)[0], i + 2
+    elif form == 0x01:
+        value, i = uleb(data, i)
+    elif form == 0x09:
+        value, i = sleb(data, i)
+    else:
+        raise ValueError(f"pointer encoding {enc:#x}")
+    return (value + here if app == 0x10 else value) & ((1 << 64) - 1), i
+
+
+def read_landing_pads(path):
+    """Every unwind entry's call-site table: FDE start -> [(lo, hi, pad)],
+    or None for an entry whose table cannot be decoded (x86-64 ELF,
+    .eh_frame and .gcc_except_table)."""
+    with open(path, "rb") as f:
+        elf = f.read()
+    shoff, = struct.unpack_from("<Q", elf, 0x28)
+    shentsize, shnum, shstrndx = struct.unpack_from("<HHH", elf, 0x3a)
+    sections = []
+    for k in range(shnum):
+        name, kind, flags, addr, offset, size = struct.unpack_from("<IIQQQQ", elf, shoff + k * shentsize)
+        sections.append((name, kind, addr, offset, size))
+    strtab = sections[shstrndx]
+    names = {}
+    for name, kind, addr, offset, size in sections:
+        end = elf.index(b"\0", strtab[3] + name)
+        names[elf[strtab[3] + name:end].decode()] = (addr, offset, size)
+    if ".eh_frame" not in names:
+        return {}
+
+    def at(vaddr):
+        """The file offset of vaddr, in a section that has it."""
+        for addr, offset, size in names.values():
+            if addr and addr <= vaddr < addr + size:
+                return offset + vaddr - addr
+        raise ValueError(f"no section has {vaddr:#x}")
+
+    ehaddr, ehoff, ehsize = names[".eh_frame"]
+    cies, out = {}, {}
+    i = ehoff
+    while i < ehoff + ehsize:
+        length, = struct.unpack_from("<I", elf, i)
+        if length == 0:
+            break
+        head = i + 4
+        if length == 0xffffffff:
+            length, = struct.unpack_from("<Q", elf, i + 4)
+            head = i + 12
+        end = head + length
+        ident, = struct.unpack_from("<I", elf, head)
+        here = lambda j: ehaddr + j - ehoff
+        if ident == 0:  # a CIE: its augmentation and encodings
+            j = head + 5
+            aug_end = elf.index(b"\0", j)
+            aug = elf[j:aug_end].decode()
+            j = aug_end + 1
+            if "eh" in aug:
+                j += 8
+            _, j = uleb(elf, j)
+            _, j = sleb(elf, j)
+            j = j + 1 if elf[head + 4] == 1 else uleb(elf, j)[1]
+            fde_enc, lsda_enc = 0x00, 0xff
+            if aug.startswith("z"):
+                _, j = uleb(elf, j)
+                for c in aug[1:]:
+                    if c == "R":
+                        fde_enc, j = elf[j], j + 1
+                    elif c == "L":
+                        lsda_enc, j = elf[j], j + 1
+                    elif c == "P":
+                        enc = elf[j]
+                        j += 1
+                        try:
+                            _, j = encoded(elf, j, enc & 0x7f, here(j))
+                        except ValueError:
+                            break
+                    elif c not in ("S", "B"):
+                        break
+            cies[i] = (aug, fde_enc, lsda_enc)  # an FDE points at the length field
+        else:
+            aug, fde_enc, lsda_enc = cies.get(head - ident, ("", 0x00, 0xff))
+            j = head + 4
+            try:
+                start, j = encoded(elf, j, fde_enc, here(j))
+                _, j = encoded(elf, j, fde_enc & 0x0f, here(j))
+                lsda = None
+                if aug.startswith("z"):
+                    _, j = uleb(elf, j)
+                    if "L" in aug:
+                        lsda, j = encoded(elf, j, lsda_enc, here(j))
+                if lsda:
+                    out[start] = call_sites(elf, at(lsda), start, at)
+            except (ValueError, IndexError, struct.error):
+                out[start] = None
+        i = end
+    return out
+
+
+def call_sites(elf, k, start, at):
+    """The call-site table of the LSDA at file offset k for the function at
+    start: [(lo, hi, pad)] for the entries with a landing pad."""
+    lpstart_enc, k = elf[k], k + 1
+    lpstart, k = encoded(elf, k, lpstart_enc, 0)
+    lpstart = start if lpstart is None else lpstart
+    ttype_enc, k = elf[k], k + 1
+    if ttype_enc != 0xff:
+        _, k = uleb(elf, k)
+    cs_enc, k = elf[k], k + 1
+    if cs_enc & 0x70:
+        raise ValueError(f"call-site encoding {cs_enc:#x}")
+    length, k = uleb(elf, k)
+    table, stop = [], k + length
+    while k < stop:
+        lo, k = encoded(elf, k, cs_enc, 0)
+        size, k = encoded(elf, k, cs_enc, 0)
+        pad, k = encoded(elf, k, cs_enc, 0)
+        _, k = uleb(elf, k)
+        if pad:
+            table.append((start + lo, start + lo + size, lpstart + pad))
+    return table
 
 
 class Library:
@@ -196,6 +366,18 @@ class Library:
             elif len(f) >= 4 and "IRELATIVE" in f[2]:
                 self.slots[int(f[0], 16)] = ("ifunc", int(f[3], 16))
         self.code = {}
+
+    def landing_pads(self, start):
+        """The call-site table of the function whose unwind entry starts at
+        start: [(lo, hi, pad)], a call whose return address - 1 is in
+        [lo, hi) lands at pad when what it calls throws. Raises Unknown when
+        the entry has an exception table this reader cannot decode."""
+        if not hasattr(self, "pads"):
+            self.pads = read_landing_pads(self.path)
+        found = self.pads.get(start, [])
+        if found is None:
+            raise Unknown(f"{self.name(start)}: its exception table cannot be read")
+        return found
 
     def containing(self, addr):
         """The start of the function whose range holds addr, or None."""
@@ -481,7 +663,25 @@ class Walker:
                 states[i] = new
                 work.append(i)
 
-        while work:
+        pads = lib.landing_pads(addr)
+        seeded = {}  # call -> the state its pads were seeded with
+        while True:
+            if not work:
+                # SLV-251: a landing pad runs when a call in its range
+                # throws, with %rsp and the callee-saved registers as at that
+                # call (the unwinder sets the others).
+                for i in [i for i in states if code[i][1].startswith("call") and seeded.get(i) != states[i]]:
+                    seeded[i] = states[i]
+                    ret = code[i + 1][0] if i + 1 < len(code) else end
+                    for lo, hi, pad in pads:
+                        if lo <= ret - 1 < hi:
+                            if pad not in index:
+                                raise Unknown(f"{name}: the landing pad {pad:#x} is no instruction of the function")
+                            off, rbp, regs = states[i]
+                            meet(index[pad], (off, rbp, {r: v for r, v in regs.items() if r in CALLEE_SAVED}),
+                                 code[i][0])
+                if not work:
+                    break
             i = work.pop()
             off, rbp, regs = states[i]
             at, op, operands = code[i]
@@ -552,11 +752,21 @@ class Walker:
             if key in self.returning:
                 return self.returning[key]
             self.returning[key] = True  # while it is being decided
+            seen_calls = set()
             code = lib.disassemble(addr)
             start, end = addr, addr + lib.size_at[addr]
             index = {ins[0]: i for i, ins in enumerate(code)}
             seen, work, result = set(), [index[entry]], False
-            while work and not result:
+            pads = lib.landing_pads(addr)
+            while (work or any(code[i][1].startswith("call") and i not in seen_calls for i in seen)) and not result:
+                if not work:
+                    # A landing pad of a call reached (also of one that
+                    # cannot return: what it calls may throw).
+                    for i in [i for i in seen if code[i][1].startswith("call") and i not in seen_calls]:
+                        seen_calls.add(i)
+                        ret = code[i + 1][0] if i + 1 < len(code) else end
+                        work.extend(index[pad] for lo, hi, pad in pads if lo <= ret - 1 < hi and pad in index)
+                    continue
                 i = work.pop()
                 if i >= len(code):
                     result = True  # runs on past its end

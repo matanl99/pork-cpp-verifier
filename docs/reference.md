@@ -175,7 +175,8 @@ a stack that grows in a loop, a ret with stack still taken, an IFUNC resolver
 that reads a table or other data than glibc's CPU features) is left out,
 with the reason on stderr, and the exit code is 1. A helper that pops its
 frame and jumps back is a loop, not recursion, and the code after a call
-that cannot return is not that call's path. On a current glibc that
+that cannot return is not that call's path. A landing pad (from the
+function's exception table) is a path too, from the call that throws. On a current glibc that
 leaves out malloc, free, `operator new` and `delete` (the fatal-error path
 recurses, and two of malloc's internal routines call each other), the throw and assert helpers (the unwinder and stdio call
 through pointers), memcpy and memmove (a computed jump in one variant whose
