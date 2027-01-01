@@ -512,6 +512,99 @@ table:
     .uleb128 0
 .Lcs_catches_tab_end:
     .text
+    # glibc's second computed-jump form: the index masked in an earlier
+    # block, scaled by shl and lea (r,r,2) to 96 bytes, added to the base
+    # in the jump's own register; 16 entries of 96 bytes.
+    fn mm_like
+    mov %edi, %ecx
+    and $0xf, %ecx
+    cmp $3, %rsi
+    jb 3f
+    shl $5, %ecx
+    lea (%rcx,%rcx,2), %r8d
+    lea 1f(%rip), %rdx
+    add %r8, %rdx
+    jmp *%rdx
+3:  ret
+    .p2align 4
+1:  .rept 16
+    push %rbx
+    pop %rbx
+    ret
+    # 7-byte nops: an offset of 32 or 64 into an entry is no instruction.
+    .rept 13
+    .byte 0x0f, 0x1f, 0x80, 0, 0, 0, 0
+    .endr
+    .byte 0x66, 0x90
+    .endr
+    end mm_like
+
+    # A path into the jump's block that skips the mask.
+    fn mm_path
+    mov %edi, %ecx
+    test %rsi, %rsi
+    jne 2f
+    and $0xf, %ecx
+2:  shl $5, %ecx
+    lea (%rcx,%rcx,2), %r8d
+    lea 1f(%rip), %rdx
+    add %r8, %rdx
+    jmp *%rdx
+    .p2align 4
+1:  .rept 16
+    push %rbx
+    pop %rbx
+    ret
+    # 7-byte nops: an offset of 32 or 64 into an entry is no instruction.
+    .rept 13
+    .byte 0x0f, 0x1f, 0x80, 0, 0, 0, 0
+    .endr
+    .byte 0x66, 0x90
+    .endr
+    end mm_path
+
+    # An 8-bit write keeps the upper bits: the index is not known.
+    fn mm_partial
+    and $0xf, %ecx
+    mov $1, %cl
+    shl $5, %ecx
+    lea (%rcx,%rcx,2), %r8d
+    lea 1f(%rip), %rdx
+    add %r8, %rdx
+    jmp *%rdx
+    .p2align 4
+1:  .rept 16
+    push %rbx
+    pop %rbx
+    ret
+    # 7-byte nops: an offset of 32 or 64 into an entry is no instruction.
+    .rept 13
+    .byte 0x0f, 0x1f, 0x80, 0, 0, 0, 0
+    .endr
+    .byte 0x66, 0x90
+    .endr
+    end mm_partial
+
+    # A mask too large for the table: a target past the function.
+    fn mm_out
+    and $0x1f, %ecx
+    shl $5, %ecx
+    lea (%rcx,%rcx,2), %r8d
+    lea 1f(%rip), %rdx
+    add %r8, %rdx
+    jmp *%rdx
+    .p2align 4
+1:  .rept 16
+    push %rbx
+    pop %rbx
+    ret
+    # 7-byte nops: an offset of 32 or 64 into an entry is no instruction.
+    .rept 13
+    .byte 0x0f, 0x1f, 0x80, 0, 0, 0, 0
+    .endr
+    .byte 0x66, 0x90
+    .endr
+    end mm_out
 
     # ret to a pushed address is an indirect jump.
     fn push_ret
@@ -605,6 +698,10 @@ EXPECT = {
     "lp_deep": 8 + 8 + (8 + 32 + 8 + 128),
     "lp_noret": 8 + 8 + (8 + 32 + 8 + 128),
     "after_catch": 256 + 128,
+    "mm_like": 8 + 128,
+    "mm_path": None,
+    "mm_partial": None,
+    "mm_out": None,
     "noret_call": 8 + 8 + 128,
     "falls_off": None,
 }
@@ -633,6 +730,9 @@ REASONS = {
     "cb_imul1": "indirect call",
     "uneven": "different stack offsets meet",
     "push_ret": "a return to a pushed address",
+    "mm_path": "not known on every path",
+    "mm_partial": "not known on every path",
+    "mm_out": "no instruction of the function",
     "falls_off": "runs on past its end",
 }
 

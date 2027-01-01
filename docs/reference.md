@@ -166,8 +166,10 @@ unwind entries, an IFUNC by the largest of the implementations its resolver
 can return. A name is the default version a program links against
 (`memcpy` is `memcpy@@GLIBC_2.14`); `name@VERSION` names another. A
 function the walk cannot bound (an indirect call or jump, other than a
-jump to `base + (index & m) << s` built in straight-line code or through
-a register known to hold functions, recursion, also
+jump to `base + (index & m) << s` built in straight-line code, or through
+a register whose values the walk knows on every path to it (functions,
+or addresses computed from a mask, shifts, `lea` and `add`, each an
+instruction of the function), recursion, also
 on a path that only ends the program, a dynamic frame, a write of `%rsp`
 it does not know, `%rsp` restored from an `%rbp` that is not the
 function's frame pointer, paths that meet with different stack offsets,

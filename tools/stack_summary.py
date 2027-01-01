@@ -45,8 +45,15 @@ A function pointer passed as an argument is followed: the walk knows
 which registers hold the address of a function (`lea f(%rip)`, a copy, a
 join of paths) or zero, passes the argument registers into a call or
 jump, and bounds `call *%R` or `jmp *%R` by every function R may hold (a
-zero runs no code). A call forgets the caller-saved registers; an
-instruction that may write a register it does not name forgets them all.
+zero runs no code). It also knows small sets of integers (at most
+MAX_VALUES): `and $m` gives 0..m whatever the register held, and shl,
+add, lea and mov compute the new set in the width written (an 8- or
+16-bit write keeps the upper bits, so it is not known). A `jmp *%R`
+whose R holds such a set on every path to it jumps to each value, which
+shall be an instruction of the function or a function (glibc's
+`(index & 15) * 96` added to a table's address). A call forgets the
+caller-saved registers; an instruction that may write a register it
+does not name forgets them all.
 
 A bound is unknown when the walk reaches an indirect call or jump other
 than through the GOT, a register known to hold functions or such a
@@ -115,8 +122,8 @@ for _k in range(8, 16):
 # Instructions that write their last operand only, besides plain().
 LAST_ONLY = ("cmov", "set", "inc", "dec", "neg", "not", "bsf", "bsr", "tzcnt", "lzcnt", "popcnt", "bswap",
              "movabs")
-# A register known to be zero (a null function pointer).
-NULL = ("null", None, 0)
+# The most values a register's known set may have.
+MAX_VALUES = 4096
 ARGUMENT_REGISTERS = ("%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9")
 CALLEE_SAVED = ("%rbx", "%rbp", "%r12", "%r13", "%r14", "%r15")
 CALLER_SAVED = ("%rax", "%rcx", "%rdx", "%rsi", "%rdi", "%r8", "%r9", "%r10", "%r11")
@@ -596,7 +603,7 @@ class Walker:
         """The bound of the function at addr, entered at entry (default: its
         start) with the argument registers args."""
         entry = addr if entry is None else entry
-        frozen = frozenset((r, frozenset((w[0], w[1].path if w[1] else None, w[2]) for w in ws))
+        frozen = frozenset((r, frozenset(w if isinstance(w, int) else (w[0], w[1].path, w[2]) for w in ws))
                            for r, ws in (args or {}).items())
         key = (lib.path, addr, entry)
         if (key, frozen) in self.memo:
@@ -657,7 +664,8 @@ class Walker:
                 if code[i][0] <= at and state[0] > off:
                     raise Unknown(f"{name}: the stack grows in a loop, at {lib.short}+{at:#x}")
                 raise Unknown(f"{name}: paths with different stack offsets meet at {lib.short}+{code[i][0]:#x}")
-            joined = {r: regs[r] | state[2][r] for r in regs if r in state[2]}
+            joined = {r: regs[r] | state[2][r] for r in regs
+                      if r in state[2] and len(regs[r] | state[2][r]) <= MAX_VALUES}
             new = (off, rbp if rbp == state[1] else None, joined)
             if new != states[i]:
                 states[i] = new
@@ -694,11 +702,18 @@ class Walker:
                                   f"address), at {lib.short}+{at:#x}")
                 continue
             if op.startswith("call") or op.startswith("j"):
-                targets = self.indirect(lib, code[i], regs, name)
+                targets = self.indirect(lib, code[i], regs, name, start, end)
                 computed = []
-                if targets == "computed":
+                if isinstance(targets, tuple):
+                    targets, computed = targets
+                    local = False
+                elif targets == "computed":
                     # A computed jump inside the function (base + bounded index).
-                    computed, targets, local = self.computed(lib, code, i, start, end, name), [], False
+                    try:
+                        computed, targets, local = self.computed(lib, code, i, start, end, name), [], False
+                    except Unknown as e:
+                        raise Unknown(f"the values of the register the jmp at {lib.short}+{at:#x} uses are not "
+                                      f"known on every path to it ({e})") from None
                 elif targets is None:
                     where = self.target(lib, code[i], start, end)
                     targets = [where] if where is not None else []
@@ -812,7 +827,7 @@ class Walker:
             raise Unknown(f"{name}: a jump enters the index computation before {lib.short}+{last:#x}")
         return targets
 
-    def indirect(self, lib, ins, regs, name):
+    def indirect(self, lib, ins, regs, name, start=0, end=0):
         """The targets of `call *%reg` or `jmp *%reg` when reg holds a known
         set of functions; "computed" for another `jmp *%reg` (computed);
         None for any other call or jump."""
@@ -825,8 +840,23 @@ class Walker:
             if op.startswith("j"):
                 return "computed"
             raise Unknown(f"indirect {op} at {lib.short}+{at:#x}")
-        # A null pointer runs no code: the call or jump faults.
-        return sorted((w for w in regs[reg] if w is not NULL), key=lambda w: (w[1].path, w[2]))
+        # Zero (a null pointer) runs no code: the call or jump faults. An
+        # integer is an address in lib: a function, or, for a jump, an
+        # instruction of this function (a jump inside it).
+        targets, local = [], []
+        for w in regs[reg]:
+            if not isinstance(w, int):
+                targets.append(w)
+            elif w == 0:
+                continue
+            elif w in lib.functions:
+                targets.append(("ifunc", lib, w) if w in lib.ifuncs else ("fn", lib, w))
+            elif op.startswith("j") and start <= w < end:
+                local.append(w)
+            else:
+                raise Unknown(f"the {op} at {lib.short}+{at:#x} can reach {w:#x}, which is no "
+                              + ("instruction of the function nor a function" if op.startswith("j") else "function"))
+        return sorted(targets, key=lambda w: (w[1].path, w[2])), sorted(local)
 
     def stack_effect(self, lib, ins, off, rbp, name):
         """The offset and frame pointer after an instruction other than a
@@ -897,23 +927,70 @@ class Walker:
             return
         if dest is None:
             return  # a store to memory, or a vector register
+        value = Walker.value(lib, op, raw, parts, last, dest, regs)
+        if value is None or len(value) > MAX_VALUES:
+            regs.pop(dest, None)
+        else:
+            regs[dest] = value
+
+    @staticmethod
+    def value(lib, op, raw, parts, last, dest, regs):
+        """The set of values dest holds after op, or None when not known.
+        A value is a function (("fn" | "ifunc", lib, addr)) or an integer
+        (an address in lib, or a small number). Integers are computed in
+        the width written: a 32-bit write clears the upper half; an 8- or
+        16-bit write keeps it, so it is not known."""
+        if last == dest:
+            mask = (1 << 64) - 1
+        elif last.startswith("%e") or last.endswith("d"):
+            mask = (1 << 32) - 1
+        else:
+            return None
+        ints = lambda vs: vs is not None and all(isinstance(v, int) for v in vs)
+        get = lambda r: regs.get(FAMILY.get(r))
+        src_text = parts.rsplit(",", 1)[0].strip() if "," in parts else ""
         m = re.match(r"-?0x[0-9a-f]+\(%rip\),(%\w+)\s+#\s*([0-9a-f]+)", raw)
-        if op.startswith("lea") and m and FAMILY.get(m.group(1)) == dest:
+        if op.startswith("lea") and m and mask == (1 << 64) - 1:
             to = int(m.group(2), 16)
             if to in lib.functions:
-                regs[dest] = {("ifunc", lib, to) if to in lib.ifuncs else ("fn", lib, to)}
-                return
-        # Zero: a null function pointer, which no call or jump runs.
-        src_text = parts.rsplit(",", 1)[0].strip()
-        if (op.startswith("xor") and FAMILY.get(src_text) == dest) or \
-                (op.startswith("mov") and re.fullmatch(r"\$(0x0|0)", src_text)):
-            regs[dest] = {NULL}
-            return
-        src = FAMILY.get(src_text)
-        if op in ("mov", "movq") and src is not None and src in regs and last.startswith("%r"):
-            regs[dest] = set(regs[src])
-            return
-        regs.pop(dest, None)
+                return {("ifunc", lib, to) if to in lib.ifuncs else ("fn", lib, to)}
+            return {to}
+        imm = re.fullmatch(r"\$(0x[0-9a-f]+|-?\d+)", src_text)
+        imm = signed(int(imm.group(1), 0)) if imm else None
+        old = get(last)
+        # Zero (a null function pointer runs no code), a constant, a copy.
+        if op.startswith("xor") and FAMILY.get(src_text) == dest:
+            return {0}
+        if op.startswith("mov") and not op.startswith(("movs", "movz")) and imm is not None:
+            return {imm & mask}
+        if op in ("mov", "movl", "movq") and FAMILY.get(src_text) is not None:
+            vs = get(src_text)
+            if vs is None or (mask != (1 << 64) - 1 and not ints(vs)):
+                return None
+            return {v & mask if isinstance(v, int) else v for v in vs}
+        # A mask bounds the register whatever it held: 0..m.
+        if op.startswith("and") and imm is not None and 0 <= imm < MAX_VALUES:
+            return {v & imm for v in old} if ints(old) else set(range(imm + 1))
+        if op.startswith(("shl", "sal")) and imm is not None and ints(old):
+            return {(v << imm) & mask for v in old}
+        if op.startswith("add") and ints(old) and FAMILY.get(src_text) == dest:
+            return {(v + v) & mask for v in old}  # one register, one value
+        if op.startswith("add") and ints(old):
+            other = {imm} if imm is not None else get(src_text)
+            if ints(other) and len(old) * len(other) <= MAX_VALUES:
+                return {(a + b) & mask for a in old for b in other}
+            return None
+        lm = re.fullmatch(r"(-?0x[0-9a-f]+)?\((%\w+)?(?:,(%\w+),(\d))?\)", src_text)
+        if op.startswith("lea") and lm and lm.group(2) != "%rip":
+            disp = signed(int(lm.group(1), 0)) if lm.group(1) else 0
+            base = get(lm.group(2)) if lm.group(2) else {0}
+            index = get(lm.group(3)) if lm.group(3) else {0}
+            scale = int(lm.group(4)) if lm.group(4) else 1
+            if lm.group(2) and lm.group(3) and FAMILY.get(lm.group(2)) == FAMILY.get(lm.group(3)) and ints(base):
+                return {(v + v * scale + disp) & mask for v in base}  # one register, one value
+            if ints(base) and ints(index) and len(base) * len(index) <= MAX_VALUES:
+                return {(b + i * scale + disp) & mask for b in base for i in index}
+        return None
 
     @staticmethod
     def writes(ins, reg):
