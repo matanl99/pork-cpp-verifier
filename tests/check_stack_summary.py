@@ -833,6 +833,43 @@ printerr:
     ret
     end calls_terminate
 
+    # Like __cxa_throw: the unwinder, then std::terminate when it returns
+    # (no handler). The throw leaves by the unwinder, so this is no
+    # fatal-error path: its callers count it and get a `throws` line.
+    fn _Unwind_RaiseException
+    # (The stand-in only returns: the unwinder is known by its name.)
+    ret
+    end _Unwind_RaiseException
+
+    fn throw_then_terminate
+    push %rbp
+    sub $64, %rsp
+    call _Unwind_RaiseException@PLT
+    call _ZSt9terminatev@PLT
+    end throw_then_terminate
+
+    # The same one call further away: a routine that calls it, then
+    # std::terminate.
+    fn wraps_throw
+    push %rbp
+    call throw_then_terminate@PLT
+    call _ZSt9terminatev@PLT
+    end wraps_throw
+
+    fn calls_throw
+    push %rbx
+    call throw_then_terminate@PLT
+    pop %rbx
+    ret
+    end calls_throw
+
+    fn calls_wrapped_throw
+    push %rbx
+    call wraps_throw@PLT
+    pop %rbx
+    ret
+    end calls_wrapped_throw
+
     fn calls_call_terminate
     push %rbx
     test %rdi, %rdi
@@ -983,7 +1020,47 @@ FATAL_EXPECT = {"alloc": (8 + 16 + 128, "stack-nonfatal"), "calls_spinner": (8 +
                 "calls_sometimes": (8 + 8 + 128, "stack-nonfatal"),
                 "calls_ld_fatal": (8 + 128, "stack-nonfatal"),
                 "calls_terminate": (8 + 128, "stack-nonfatal"),
-                "calls_call_terminate": (8 + 128, "stack-nonfatal")}
+                "calls_call_terminate": (8 + 128, "stack-nonfatal"),
+                # The throw is counted (8 + 64 + R + the unwinder's 128 as
+                # inserted), not dropped as a fatal-error path.
+                "calls_throw": (8 + 8 + 8 + 64 + 8 + 120, "stack-nonfatal"),
+                "calls_wrapped_throw": (8 + 8 + 8 + 8 + 8 + 64 + 8 + 120, "stack-nonfatal")}
+
+# Calls through GOT slots, as libstdc++ calls its own exported routines
+# (linked without -Bsymbolic, so the calls stay `call *X(%rip)`). got_throw
+# ends with such a call of a routine that cannot return: the unwinder, then
+# std::terminate, both through slots. Nothing follows the call, and the
+# path ends there; a slot call counts as its target, so got_thrower cannot
+# return.
+GOT_SRC = FATAL_SRC.split("    fn abort", 1)[0] + r"""
+    fn _Unwind_RaiseException
+    ret
+    end _Unwind_RaiseException
+
+    fn _ZSt9terminatev
+    push %rbp
+    mov handler(%rip), %rax
+    call *%rax
+    end _ZSt9terminatev
+
+    fn got_thrower
+    push %rbp
+    sub $64, %rsp
+    call *_Unwind_RaiseException@GOTPCREL(%rip)
+    call *_ZSt9terminatev@GOTPCREL(%rip)
+    end got_thrower
+
+    fn got_throw
+    push %rbx
+    call *got_thrower@GOTPCREL(%rip)
+    end got_throw
+
+    .data
+handler:
+    .quad 0
+
+    .section .note.GNU-stack,"",@progbits
+"""
 # --depth cyc_setup 1: cyc_alloc -> cyc_setup -> cyc_alloc, whose call of
 # cyc_setup is not taken: 8 + max(128, 8 + 32 + max(128, 8 + (8 + max(128, 8 + 0)))).
 DEPTH_EXPECT = {"cyc_alloc": (8 + 8 + 32 + 8 + 8 + 128, "stack-depth"),
@@ -1452,6 +1529,10 @@ def main():
         versioned = subprocess.run([sys.executable, "-I", str(TOOL), "--lib", str(tmp / "libu.so"),
                                     "--lib", str(tmp / "libv.so"), "--inserted", "thing", *VERSIONED_EXPECT],
                                    capture_output=True, text=True)
+        (tmp / "g.s").write_text(GOT_SRC)
+        subprocess.run([cc, "-shared", "-nostdlib", "-o", str(tmp / "libg.so"), str(tmp / "g.s")], check=True)
+        slot_call = subprocess.run([sys.executable, "-I", str(TOOL), "--lib", str(tmp / "libg.so"), "got_throw"],
+                                   capture_output=True, text=True)
         (tmp / "f.s").write_text(FATAL_SRC)
         subprocess.run([cc, "-shared", "-nostdlib", "-Wl,-Bsymbolic", "-o", str(tmp / "libf.so"),
                         str(tmp / "f.s")], check=True)
@@ -1504,6 +1585,14 @@ def main():
             failures.append(f"{name} (fatal path): expected {want}, got {lines.get(name)}")
     if lines.get("inserted") != (FATAL_EXPECT["alloc"][0], "inserted-nonfatal"):
         failures.append(f"inserted (fatal path): got {lines.get('inserted')}")
+    if "stack-nonfatal got_throw 216" not in slot_call.stdout.splitlines() or \
+            "throws got_throw" not in slot_call.stdout.splitlines():
+        failures.append(f"got_throw: a call through a slot of a routine that cannot return ends the path: "
+                        f"{slot_call.stdout.strip()} {slot_call.stderr.strip()}")
+    for name in ("calls_throw", "calls_wrapped_throw"):
+        if f"throws {name}" not in fatal.stdout.splitlines():
+            failures.append(f"{name}: a routine that throws before std::terminate is no fatal-error path "
+                            "(no `throws` line)")
     if "not_handler: unknown: indirect call" not in fatal.stderr:
         failures.append("not_handler: an indirect call that is not the new handler should be unknown")
     if "stack-nonfatal" in counted.stdout or "alloc: unknown: " not in counted.stderr or \

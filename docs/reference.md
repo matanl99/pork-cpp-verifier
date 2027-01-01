@@ -181,7 +181,8 @@ function's exception table) is a path too, from the call that throws. Calls into
 that only end the program (abort, glibc's fatal-error exits,
 libstdc++'s `std::terminate` and `__cxa_call_terminate`, whose terminate
 handler is not followed, and the functions that cannot return and whose
-every path leads into one of them) are left out: the
+every path leads into one of them without calling anything that may
+throw) are left out: the
 line then reads `stack-nonfatal` or `inserted-nonfatal`, and pork adds
 the assumption `the fatal-error path is not taken` to the verdict
 (`--count-fatal-paths` walks them instead). In `operator new`, the call of

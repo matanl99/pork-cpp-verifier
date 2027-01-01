@@ -63,8 +63,10 @@ and fatal-error exits, also the dynamic loader's _dl_fatal_printf, and
 libstdc++'s std::terminate and __cxa_call_terminate, whose call of the
 terminate handler is not followed; and code from which every instruction reached can
 reach a call or jump into one of them, with no ret, indirect jump, other
-outward jump or end without one, such as glibc's message routine and
-malloc's error printer) is
+outward jump, call of a routine that may throw (its walk reaches the
+unwinder, or is unknown) or end without one, such as glibc's message
+routine and malloc's error printer; __cxa_throw, which calls the unwinder
+and then std::terminate, is no such code) is
 assumed not taken: it adds nothing, and the line's keyword becomes
 `stack-nonfatal` or `inserted-nonfatal`, which pork reads as the same
 bound with that assumption named in the verdict. --count-fatal-paths
@@ -615,6 +617,14 @@ class Walker:
         self.stack = []  # (key, entered by a jump) of the functions being walked
         self.open_heads = set()  # heads of jump cycles that are still being walked
         self.returning = {}  # (path, addr, entry) -> whether it can return
+        # Routines whose fatal-error decision is in progress, and whether a
+        # walk for may_throw is running (in it, they end the path).
+        self.deciding = set()
+        self.in_may_throw = False
+        # The decisions in progress an answer leaned on: such results are not
+        # memoized until those decisions are made.
+        self.tainted = set()
+        self.throw_memo = {}
 
     def export(self, name):
         """name is "base@version" (an import) or a bare name (its default version)."""
@@ -1070,9 +1080,24 @@ class Walker:
             return False
         entry = where[3] if len(where) > 3 else where[2]
         key = (where[1].path, where[2], entry)
+        if key in self.deciding and self.in_may_throw:
+            self.tainted.add(key)
+            return True
         if key not in self.fatal_memo:
             self.fatal_memo[key] = False  # while it is being decided
-            self.fatal_memo[key] = self.decide_fatal(where[1], where[2], entry)
+            self.deciding.add(key)
+            outer, self.tainted = self.tainted, set()
+            try:
+                answer = self.decide_fatal(where[1], where[2], entry)
+            finally:
+                self.deciding.discard(key)
+                # Leaning on its own decision is settled by the answer.
+                tainted = self.tainted - {key}
+                self.tainted = outer | tainted
+            if tainted:
+                del self.fatal_memo[key]
+                return answer
+            self.fatal_memo[key] = answer
         return self.fatal_memo[key]
 
     def decide_fatal(self, lib, addr, entry):
@@ -1090,7 +1115,7 @@ class Walker:
             code = lib.disassemble(addr)
             start, end = addr, addr + lib.size_at[addr]
             index = {ins[0]: k for k, ins in enumerate(code)}
-            succ, ends, work = {}, set(), [index[entry]]
+            succ, ends, work, callees = {}, set(), [index[entry]], []
             while work:
                 k = work.pop()
                 if k >= len(code):
@@ -1110,6 +1135,7 @@ class Walker:
                     elif self.ends_program(where):
                         ends.add(k)  # this path ends in the fatal-error path
                     elif op.startswith("call"):
+                        callees.append(where)
                         nxt.append(k + 1)
                     else:
                         return False  # a jump out to code that may return
@@ -1128,9 +1154,43 @@ class Walker:
                     if p not in live:
                         live.add(p)
                         work.append(p)
-            return live == set(succ)
+            if live != set(succ):
+                return False
+            # A call of a routine that may throw leaves by the unwinder, not
+            # into the fatal-error path (asked last: it walks the callee).
+            return not any(self.may_throw(w) for w in callees)
         except (Unknown, KeyError, ValueError):
             return False
+
+    def may_throw(self, where):
+        """Whether the routine where may leave by the unwinder: it is an
+        unwinder entry, or its walk reaches one (a `throws` line); a walk
+        that is unknown counts as may throw. In that walk the routines
+        whose decision is in progress end the path (a throw through them is
+        found by their own decision, which looks at each of their calls);
+        results that lean on that are not memoized (self.tainted)."""
+        if self.unwinder(where):
+            return True
+        try:
+            root = self.resolve(where)
+        except Unknown:
+            return True
+        if root[0] == "fn" and (root[1].path, root[2], root[3] if len(root) > 3 else root[2]) in self.deciding:
+            return False
+        key = (root[0], root[1].path, root[2], frozenset(self.deciding))
+        if key in self.throw_memo:
+            return self.throw_memo[key]
+        saved = (self.stack, self.open_heads, self.skipped, self.in_may_throw)
+        self.stack, self.open_heads, self.skipped, self.in_may_throw = [], set(), set(), True
+        try:
+            self.bound_of(root)
+            found = "throws" in self.skipped
+        except Unknown:
+            found = True
+        finally:
+            self.stack, self.open_heads, self.skipped, self.in_may_throw = saved
+        self.throw_memo[key] = found
+        return found
 
     def new_handler_call(self, lib, code, i):
         """operator new's call of the new handler: `call *%rax` right after
@@ -1286,15 +1346,19 @@ class Walker:
         departure = [0]  # the offset of the call or jump being followed
         self.stack.append((key, jump, departure))
         skipped_before, self.skipped = self.skipped, set()
+        outer, self.tainted = self.tainted, set()
         try:
             result = self.walk(lib, addr, entry, name, args or {}, departure)
             left_out = frozenset(self.skipped)
         finally:
             self.stack.pop()
             self.skipped |= skipped_before
+            tainted = self.tainted
+            self.tainted = outer | tainted
         self.open_heads.discard(key)
-        # A result that leaned on an open cycle is complete only at its head.
-        if not (self.open_heads - heads_before):
+        # A result that leaned on an open cycle is complete only at its head;
+        # one that leaned on a decision in progress is not kept.
+        if not (self.open_heads - heads_before) and not tainted:
             self.memo[memo_key] = result
             self.skips[memo_key] = left_out
         return result
@@ -1457,6 +1521,7 @@ class Walker:
         something the walk cannot follow. A function being decided, or one
         whose code cannot be read, counts as able to return; so does every
         IFUNC implementation. Only the answer "cannot" removes a path."""
+        outer = None
         try:
             if where[0] == "import":
                 lib, addr = self.export(where[1])
@@ -1473,6 +1538,7 @@ class Walker:
             if key in self.returning:
                 return self.returning[key]
             self.returning[key] = True  # while it is being decided
+            outer, self.tainted = self.tainted, set()
             seen_calls = set()
             code = lib.disassemble(addr)
             start, end = addr, addr + lib.size_at[addr]
@@ -1496,7 +1562,7 @@ class Walker:
                     continue
                 seen.add(i)
                 at, op, operands = code[i]
-                if op.startswith(("ret", "iret", "sysret")) or operands.startswith("*"):
+                if op.startswith(("ret", "iret", "sysret")):
                     result = True
                 elif op.startswith("call"):
                     if self.can_return(self.target(lib, code[i], start, end)):
@@ -1513,9 +1579,16 @@ class Walker:
                         work.append(i + 1)
                 else:
                     work.append(i + 1)
-            self.returning[key] = result
+            tainted = self.tainted
+            self.tainted = outer | tainted
+            if tainted:
+                del self.returning[key]
+            else:
+                self.returning[key] = result
             return result
         except (Unknown, KeyError, ValueError):
+            if outer is not None:
+                self.tainted |= outer
             return True
 
     def computed(self, lib, code, i, start, end, name):

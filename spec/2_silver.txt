@@ -5413,7 +5413,12 @@ the loader's _dl_fatal_printf, and libstdc++'s std::terminate
 (_ZSt9terminatev) and __cxa_call_terminate, by those exported names
 only: they call the terminate handler, which std::set_terminate may
 change and which is not followed. (__cxxabiv1::__terminate, which they
-call, has no exported name; another path into it stays unknown.) A call through glibc's __rtld_mutex_lock
+call, has no exported name; another path into it stays unknown.) A
+routine that calls one that may throw (whose walk reaches the unwinder
+or is unknown) leaves by the unwinder, not only into those exits: it is
+no fatal-error exit itself (__cxa_throw calls the unwinder, then
+std::terminate), and a throw is counted with its `throws` line. A call
+through a slot (`call *X(%rip)`) cannot return when its target cannot. A call through glibc's __rtld_mutex_lock
 or __rtld_mutex_unlock (the slots into which rtld stores the address of
 pthread_mutex_lock or pthread_mutex_unlock, looked up by name and
 version), directly or through a register loaded from the slot, counts
